@@ -103,6 +103,7 @@
   --icon: 22px;
   --icon-tab: 26px;
   --icon-stroke: 1.75;
+  --icon-stroke-strong: 2.5;    /* 小さな円の中のチェック、選んだタブ、区切りの › */
   --icon-welcome: 112px;        /* 初回の画面のアプリアイコン（家族で共通） */
   --avatar: 32px;
   --check: 22px;                /* 選んだしるしの円 */

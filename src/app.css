@@ -702,7 +702,7 @@ body {
 .selecting .cell .check .icon {
   width: calc(var(--check) - var(--gap-sm));
   height: calc(var(--check) - var(--gap-sm));
-  stroke-width: 2.5;
+  stroke-width: var(--icon-stroke-strong);
   opacity: 0;
 }
 .selecting .cell[aria-pressed='true']::after {
@@ -770,7 +770,7 @@ body {
   font-weight: 700;
 }
 .tab.on .icon {
-  stroke-width: 2.25;
+  stroke-width: var(--icon-stroke-strong);
 }
 .tab:active,
 .tab-add:active {
@@ -844,7 +844,7 @@ body {
 }
 .section-title .icon {
   color: var(--label-tertiary);
-  stroke-width: 2.5;
+  stroke-width: var(--icon-stroke-strong);
 }
 .section-right {
   display: flex;
@@ -1040,7 +1040,7 @@ button.row:active {
 .person .tick .icon {
   width: calc(var(--check) - var(--gap-sm));
   height: calc(var(--check) - var(--gap-sm));
-  stroke-width: 2.5;
+  stroke-width: var(--icon-stroke-strong);
 }
 .text-button.destructive {
   color: var(--destructive);
