@@ -1,0 +1,182 @@
+/* 「写真」デザイントークン。スタイルはこのカスタムプロパティだけで書く。
+   色・角丸・余白・時間を直接書かない。値を変えるときはこのファイルだけを編集する。
+   ライト／ダークは prefers-color-scheme で自動的に切り替わる。
+   色の考え方は foundation.color。地は白と黒。色を持つのは写真だけ（アイコンの花びらが写真の色を受け持つ）。 */
+
+:root {
+  color-scheme: light dark;
+
+  /* ── 色：地と面 ───────────────────────── */
+  --bg: #FFFFFF;                /* ライブラリとコレクションの地 */
+  --bg-grouped: #F2F2F4;        /* シートの地（行の白が浮く） */
+  --surface: #FFFFFF;           /* シートの中の行、入力欄 */
+  --surface-pressed: #E6E6E9;
+  --fill-quiet: #EBEBED;        /* 控えめなボタン、写真のない表紙 */
+  --placeholder: #E4E4E7;       /* 読み込み中の写真のます */
+  --scrim: rgba(0, 0, 0, 0.24);
+
+  /* ── 色：文字 ─────────────────────────── */
+  --label: #111111;
+  --label-secondary: #6C6C70;   /* 項目の数、日付、補足。白の上で5.2:1 */
+  --label-tertiary: #ABABAF;    /* プレースホルダー。情報は載せない */
+  --label-on-tint: #FFFFFF;
+  --label-on-photo: #FFFFFF;    /* 写真の上の文字（表紙の名前、選んだしるし） */
+  --photo-shade: linear-gradient(to top, rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0) 55%); /* 写真の上の文字を読めるように */
+
+  /* ── 色：線 ───────────────────────────── */
+  --separator: rgba(60, 60, 67, 0.16);
+
+  /* ── 色：操作。文字と同じ墨（iOSの青は使わない） ── */
+  --tint: #111111;
+  --tint-pressed: #3A3A3C;
+  --tint-disabled: #D1D1D6;
+  --focus-ring: #111111;
+  --destructive: #B5302A;       /* 花びらの赤を濃く。白の上で6.0:1、控えめなボタンの面で5.1:1。色に頼らず、文言と確認で伝える */
+
+  /* ── 写真を見る画面は、いつも黒 ───────────── */
+  --viewer-bg: #000000;
+  --viewer-label: #FFFFFF;
+  --viewer-label-secondary: #ABABAF;
+  --viewer-glass: rgba(40, 40, 40, 0.6);
+  --viewer-pressed: rgba(255, 255, 255, 0.12);
+  --viewer-placeholder: rgba(255, 255, 255, 0.08);
+  --photo-text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+  --photo-icon-shadow: drop-shadow(0 0 2px rgba(0, 0, 0, 0.5));
+
+  /* ── 選んだ写真のしるし ─────────────────── */
+  --check-bg: #FFFFFF;
+  --check-fg: #111111;
+  --select-shade: rgba(255, 255, 255, 0.28);
+  --check-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.95), 0 1px 4px rgba(0, 0, 0, 0.35);
+
+  /* ── アバターの代わり（写真がないとき）。灰色だけ ── */
+  --avatar-fallback-bg: #8E8E93;
+  --avatar-fallback-fg: #FFFFFF;
+
+  /* ── ガラス：浮いて操作するもの（上の丸いボタン、下のタブ、メニュー）だけ ── */
+  --glass-fill: rgba(255, 255, 255, 0.62);
+  --glass-filter: blur(18px) saturate(180%);
+  --glass-fallback: #F4F4F6;
+  --glass-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.10), 0 6px 20px rgba(0, 0, 0, 0.12);
+  --glass-on: rgba(0, 0, 0, 0.07);   /* タブの選んでいる側 */
+  /* 上部の帯：写真の上で、文字が読めるだけぼかす（下へ向かって薄く） */
+  --top-veil: linear-gradient(to bottom, rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.6) 60%, rgba(255, 255, 255, 0));
+  --top-veil-filter: blur(10px);
+
+  /* ── 文字。基準サイズはDynamic Type（-apple-system-body）に従う ── */
+  --font-ui: system-ui, -apple-system, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
+  --font-mono: ui-monospace, Menlo, monospace;
+  --text-large: 700 2.125rem/1.15 var(--font-ui);        /* 「ライブラリ」「コレクション」、アルバムの名前 */
+  --text-count: 600 1.0625rem/1.3 var(--font-ui);        /* 「715 項目」 */
+  --text-section: 700 1.375rem/1.2 var(--font-ui);       /* 「ピン留め」「共有アルバム」 */
+  --text-title: 600 1.0625rem/1.3 var(--font-ui);        /* シートの見出し、写真を見る画面の日付 */
+  --text-headline: 600 1rem/1.3 var(--font-ui);          /* ボタン、行の見出し */
+  --text-body: 400 1rem/1.45 var(--font-ui);             /* 入力欄、行 */
+  --text-label: 400 0.8125rem/1.35 var(--font-ui);       /* 補足、時刻 */
+  --text-tile: 600 0.9375rem/1.25 var(--font-ui);        /* 表紙の上の名前 */
+  --text-tab: 500 0.625rem/1.2 var(--font-ui);           /* 下のタブの名前 */
+  --text-mono: 400 0.875rem/1.4 var(--font-mono);        /* Nostr ID */
+  --input-text-min: 16px;       /* 入力欄の文字の下限（Safariに拡大させない） */
+  --text-welcome: 700 2.125rem/1.2 var(--font-ui);       /* 初回の画面のアプリ名（家族で共通） */
+
+  /* ── 余白は5段 ───────────────────────────── */
+  --gap-xs: 4px;
+  --gap-sm: 8px;
+  --gap-md: 12px;
+  --gap-lg: 16px;
+  --gap-xl: 24px;
+  --inset-page: 16px;
+  --gap-hair: 2px;              /* 写真どうしのすきま。余白の例外はここだけ */
+
+  /* ── 角丸 ─────────────────────────────── */
+  --radius-control: 9999px;     /* 押せるもの：円、カプセル、入力欄 */
+  --radius-surface: 26px;       /* シート、行のまとまり */
+  --radius-tile: 18px;          /* コレクションの表紙 */
+  --radius-cover: 28px;         /* 新規共有アルバムの表紙 */
+  --radius-app-icon: 22%;       /* 初回の画面のアプリアイコン（家族で共通） */
+
+  /* ── サイズ ───────────────────────────── */
+  --hit-min: 44px;
+  --glass-size: 48px;           /* 上の丸いガラスのボタン */
+  --tabbar: 60px;               /* 下に浮かぶタブとボタンの高さ */
+  --tab-width: 6.5rem;
+  --icon: 22px;
+  --icon-tab: 26px;
+  --icon-stroke: 1.75;
+  --icon-stroke-strong: 2.5;    /* 小さな円の中のチェック、選んだタブ、区切りの › */
+  --icon-welcome: 112px;        /* 初回の画面のアプリアイコン（家族で共通） */
+  --avatar: 32px;
+  --check: 22px;                /* 選んだしるしの円 */
+  --tile: 9.5rem;               /* コレクションの表紙の一辺 */
+  --cover: 12rem;               /* 新規共有アルバムの表紙の一辺 */
+  --focus-width: 2px;
+  --hairline: 0.5px;
+  --knob-inset: 2px;
+  --knob-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+  --content-max: 40rem;
+  --grid-max: 80rem;            /* 広い画面での格子の幅 */
+  --press-scale: 0.94;
+
+  /* ── モーション ───────────────────────────── */
+  --dur-fast: 120ms;
+  --dur-normal: 240ms;
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* ── セーフエリア ─────────────────────────── */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000000;
+    --bg-grouped: #111113;
+    --surface: #1C1C1E;
+    --surface-pressed: #2C2C2E;
+    --fill-quiet: #26262A;
+    --placeholder: #1C1C1E;
+    --scrim: rgba(0, 0, 0, 0.55);
+    --label: #F5F5F7;
+    --label-secondary: #9E9EA3;   /* 黒の上で7.4:1 */
+    --label-tertiary: #5E5E63;
+    --label-on-tint: #000000;
+    --separator: rgba(235, 235, 245, 0.16);
+    --tint: #F5F5F7;
+    --tint-pressed: #D1D1D6;
+    --tint-disabled: #3A3A3C;
+    --focus-ring: #F5F5F7;
+    --destructive: #FF7A6E;       /* 黒の上で7.9:1 */
+    --avatar-fallback-bg: #5E5E63;
+    --glass-fill: rgba(44, 44, 46, 0.58);
+    --glass-fallback: #1C1C1E;
+    --glass-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 6px 20px rgba(0, 0, 0, 0.45);
+    --glass-on: rgba(255, 255, 255, 0.12);
+    --top-veil: linear-gradient(to bottom, rgba(0, 0, 0, 0.85), rgba(0, 0, 0, 0.5) 60%, rgba(0, 0, 0, 0));
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --separator: rgba(60, 60, 67, 0.45);
+    --glass-fill: var(--glass-fallback);
+    --glass-filter: none;
+    --top-veil-filter: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --glass-fill: var(--glass-fallback);
+    --glass-filter: none;
+    --top-veil-filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-normal: var(--dur-fast);
+    --press-scale: 1;
+  }
+}
