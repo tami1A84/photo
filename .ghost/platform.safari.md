@@ -50,7 +50,7 @@ materials:
 ### 配信
 
 - 置き場所は `photo.atwig.xyz`（Vercel。@twig の `foundation.newapps`）。
-- CSP：`connect-src 'self' wss: https:`（リレーと写真のサーバー）、`img-src 'self' data: blob:`（復号した写真は blob: の URL で出す）。
+- CSP：`connect-src 'self' wss: https:`（リレーと写真のサーバー）、`img-src 'self' data: blob: https:`（復号した写真は blob: の URL、自分と連絡先のプロフィールの写真は https:）。
 
 ## Never
 

@@ -7,9 +7,8 @@ import { queryProfile } from 'nostr-tools/nip05'
 import { sign as signNow } from './keys'
 import { db, dropDb, openDb } from './db'
 import { AGGREGATORS, FALLBACK, publish, query, queryAll } from './relays'
-import { contactsOf, inboxOf, newestOf, profileOf, relayList } from './nostr'
-import type { ProfileLike } from './format'
-import { isWarm, markWarm, selfDecrypt, selfEncrypt, onNextTouch, settled, unlock } from './unlock'
+import { contactsOf, inboxOf, newestOf, profileOf, relayList, type Profile } from './nostr'
+import { ensureKey, isWarm, markWarm, selfDecrypt, selfEncrypt, onNextTouch, unlock } from './unlock'
 import { open, seal, randomId, type Sealed } from './crypto'
 import { prepare, type Prepared } from './image'
 import {
@@ -113,8 +112,8 @@ export interface Relays {
 
 export interface State {
   me: string | null
-  profile: ProfileLike | null
-  names: Map<string, ProfileLike>
+  profile: Profile | null
+  names: Map<string, Profile>
   contacts: string[]
   relays: Relays
   servers: string[]
@@ -162,7 +161,7 @@ const now = () => Math.floor(Date.now() / 1000)
 
 /** 署名（Face ID の確認が進んでいれば、その終わりを待つ。WebAuthn は一度に一つしか開けない）。 */
 async function sign(template: EventTemplate): Promise<Event> {
-  await settled()
+  await ensureKey()
   const ev = await signNow(template)
   markWarm()
   return ev
@@ -292,6 +291,7 @@ async function openInvite(wrap: Event) {
   if (!me) return
   const seen = await db.get<boolean>('meta', `wrap:${wrap.id}`)
   if (seen) return
+  await ensureKey()
   const inv = await unwrapInvite(keys, wrap, me)
   await db.put('meta', `wrap:${wrap.id}`, true)
   if (!inv) return
@@ -335,7 +335,13 @@ function absorb(events: Event[], from?: Album) {
 export async function start(pk: string) {
   state.me = pk
   loadDeclined(pk)
-  await openDb(pk)
+  try {
+    await openDb(pk)
+  } catch {
+    // 端末に保存できない（プライベートブラウズなど）ときも、リレーから読んで表示する
+    emit()
+    return
+  }
   const cached = await db.all<Cached>('records')
   // 鍵の記録を先に（アルバムがないと、アルバムの記録をあてはめられない）
   const rank = { key: 0, album: 1, lib: 2, shared: 3 }
@@ -917,7 +923,7 @@ async function writeKey(a: AlbumKeys, owner: string) {
 async function sendInvites(a: Album, people: string[]): Promise<string[]> {
   const me = state.me!
   await relaysOf(people)
-  await settled()
+  await ensureKey()
   const reached: string[] = []
   for (const p of people) {
     try {
@@ -1056,6 +1062,11 @@ export async function resolvePerson(input: string): Promise<string | null> {
 
 export async function loadContactNames() {
   await loadNames(state.contacts.slice(0, 500))
+}
+
+/** 写真を自動で読み込んでよいか：自分と、自分の連絡先（kind:3）の人だけ（foundation.family）。 */
+export function mayLoadPicture(pubkey: string): boolean {
+  return pubkey === state.me || state.contacts.includes(pubkey)
 }
 
 export function invitesCount(): number {

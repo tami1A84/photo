@@ -5,18 +5,25 @@
 import { currentPubkey, keys } from './keys'
 
 let unlocking: Promise<void> | null = null
+let running: Promise<void> | null = null
 
 /** 押した処理の中で呼ぶ。Face ID の確認を1回出し、キャッシュに鍵を入れる。 */
 export function unlock(): Promise<void> {
   const me = currentPubkey()
   if (!me) return Promise.reject(new Error('no key'))
-  const running = keys.nip44Encrypt(me, 'unlock').then(() => markWarm())
-  const settled = running.catch(() => {})
-  unlocking = settled
-  void settled.then(() => {
-    if (unlocking === settled) unlocking = null
+  // 進んでいる確認があれば、それを待つ（Safari は2つ目の確認で1つ目を取り消してしまう）
+  if (running) return running
+  running = keys.nip44Encrypt(me, 'unlock').then(() => markWarm())
+  const current = running
+  void current.catch(() => {}).then(() => {
+    if (running === current) running = null
   })
-  return running
+  const done = current.catch(() => {})
+  unlocking = done
+  void done.then(() => {
+    if (unlocking === done) unlocking = null
+  })
+  return current
 }
 
 /** Face ID の確認が進んでいるあいだは、その終わりを待つ（WebAuthn は一度に一つしか開けない）。 */
@@ -24,8 +31,17 @@ export async function settled(): Promise<void> {
   if (unlocking) await unlocking
 }
 
-export async function selfEncrypt(text: string): Promise<string> {
+/**
+ * 鍵を使う前に呼ぶ。キャッシュにありそうならそのまま、なければ unlock() を通す。
+ * パスキーの確認は、いつも unlock() の1か所からだけ出す（重なると Safari が先の確認を取り消すため）。
+ */
+export async function ensureKey(): Promise<void> {
   await settled()
+  if (!isWarm()) await unlock()
+}
+
+export async function selfEncrypt(text: string): Promise<string> {
+  await ensureKey()
   const me = currentPubkey()
   if (!me) throw new Error('no key')
   const out = await keys.nip44Encrypt(me, text)
@@ -34,7 +50,7 @@ export async function selfEncrypt(text: string): Promise<string> {
 }
 
 export async function selfDecrypt(payload: string): Promise<string> {
-  await settled()
+  await ensureKey()
   const me = currentPubkey()
   if (!me) throw new Error('no key')
   const out = await keys.nip44Decrypt(me, payload)

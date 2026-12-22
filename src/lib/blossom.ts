@@ -77,7 +77,8 @@ async function request(url: string, init: RequestInit): Promise<Response> {
 export async function putBlob(server: string, bytes: Uint8Array, x: string, auth: string): Promise<void> {
   const res = await request(`${server}/upload`, {
     method: 'PUT',
-    headers: { Authorization: auth, 'Content-Type': 'application/octet-stream', 'X-SHA-256': x },
+    // 見出しは Authorization と Content-Type だけ（「ポスト」と同じ。ほかの見出しは CORS で断るサーバーがある）
+    headers: { Authorization: auth, 'Content-Type': 'application/octet-stream' },
     body: bytes as BodyInit,
   })
   if (!res.ok) throw new UploadError(REASON[res.status] ?? 'failed')

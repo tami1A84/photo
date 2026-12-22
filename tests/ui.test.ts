@@ -81,3 +81,20 @@ describe('画面の組み立て', () => {
     expect(s.el.textContent).toContain('<img src=x onerror=alert(1)>')
   })
 })
+
+describe('アバター', () => {
+  it('自分と連絡先の人は写真、知らない人は頭文字', async () => {
+    const { avatar } = await import('../src/ui/common')
+    const friend = 'c'.repeat(64)
+    const stranger = 'd'.repeat(64)
+    state.profile = { name: 'N', picture: 'https://example.com/me.jpg' }
+    state.contacts = [friend]
+    state.names.set(friend, { name: 'さくら', picture: 'https://example.com/s.jpg' })
+    state.names.set(stranger, { name: 'けんた', picture: 'https://example.com/k.jpg' })
+    expect(avatar(ME).querySelector('img')?.getAttribute('src')).toBe('https://example.com/me.jpg')
+    expect(avatar(friend).querySelector('img')?.getAttribute('src')).toBe('https://example.com/s.jpg')
+    const s = avatar(stranger)
+    expect(s.querySelector('img')).toBeNull()
+    expect(s.textContent).toBe('け')
+  })
+})
