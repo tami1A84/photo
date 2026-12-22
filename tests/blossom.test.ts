@@ -1,0 +1,43 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { authTemplate, fetchBlob, serversOf, serversOrDefault, upload, UploadError, DEFAULT_SERVER } from '../src/lib/blossom'
+import { sha256Hex } from '../src/lib/crypto'
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('写真のサーバー（Blossom）', () => {
+  it('サーバー一覧は https だけ、並びのとおり', () => {
+    const e = { tags: [['server', 'https://a.example/'], ['server', 'http://b.example'], ['server', 'https://c.example'], ['relay', 'x']] }
+    expect(serversOf(e as never)).toEqual(['https://a.example', 'https://c.example'])
+    expect(serversOrDefault([])).toEqual([DEFAULT_SERVER])
+  })
+  it('認証は t・x・expiration', () => {
+    const t = authTemplate('upload', ['f'.repeat(64)], 100)
+    expect(t.kind).toBe(24242)
+    expect(t.tags).toContainEqual(['t', 'upload'])
+    expect(t.tags).toContainEqual(['x', 'f'.repeat(64)])
+    expect(t.tags.find((x) => x[0] === 'expiration')?.[1]).toBe(String(100 + 7200))
+  })
+  it('受け付けなかったら次のサーバー。返事の sha256 が合わなければ失敗', async () => {
+    const x = 'e'.repeat(64)
+    const calls: string[] = []
+    vi.stubGlobal('fetch', async (url: string) => {
+      calls.push(url)
+      if (url.startsWith('https://a.')) return new Response('', { status: 415 })
+      if (url.startsWith('https://b.')) return new Response(JSON.stringify({ sha256: 'wrong' }))
+      return new Response(JSON.stringify({ sha256: x }))
+    })
+    expect(await upload(['https://a.example', 'https://b.example', 'https://c.example'], new Uint8Array([1]), x, 'Nostr x')).toBe('https://c.example')
+    expect(calls).toEqual(['https://a.example/upload', 'https://b.example/upload', 'https://c.example/upload'])
+    await expect(upload(['https://a.example'], new Uint8Array([1]), x, 'Nostr x')).rejects.toMatchObject({ code: 'type' })
+  })
+  it('取ってきたものは、名前の SHA-256 と合うものだけ', async () => {
+    const good = new Uint8Array([1, 2, 3])
+    const x = await sha256Hex(good)
+    vi.stubGlobal('fetch', async (url: string) =>
+      url.startsWith('https://bad.') ? new Response(new Uint8Array([9])) : new Response(good),
+    )
+    expect(await fetchBlob(['https://bad.example', 'https://good.example'], x)).toEqual(good)
+    await expect(fetchBlob(['https://bad.example'], x)).rejects.toThrow()
+    expect(UploadError).toBeTypeOf('function')
+  })
+})

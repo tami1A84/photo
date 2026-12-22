@@ -1,0 +1,149 @@
+// 写真のサーバー（Blossom：BUD-01・02・03）。置くのは暗号化したバイト列だけ（flow.upload）。
+// 送り先は、ご自身のサーバー一覧（kind:10063）の並び。なければ規定のサーバー（「ポスト」と同じ、オーナーの指定）。
+// 認証は kind:24242（t は upload か delete、x は SHA-256、expiration）。
+
+import type { Event, EventTemplate } from 'nostr-tools'
+import { sha256Hex } from './crypto'
+
+export const SERVER_LIST_KIND = 10063
+export const AUTH_KIND = 24242
+export const DEFAULT_SERVER = 'https://blossoml3001.site'
+export const MAX_SERVERS = 3
+/** 送るときの認証の有効時間。たくさんの写真をまとめて送るあいだ、使い続けられるように。 */
+const AUTH_SECONDS = 2 * 60 * 60
+/** 受け取るバイト列の上限（壊れたサーバーから大きなものを読まない）。 */
+const MAX_BYTES = 64 * 1024 * 1024
+
+export type UploadCode = 'auth' | 'payment' | 'refused' | 'size' | 'busy' | 'type' | 'network' | 'failed'
+
+export class UploadError extends Error {
+  constructor(readonly code: UploadCode) {
+    super(code)
+    this.name = 'UploadError'
+  }
+}
+
+const REASON: Record<number, UploadCode> = { 401: 'auth', 402: 'payment', 403: 'refused', 413: 'size', 415: 'type', 429: 'busy' }
+
+/** サーバーの URL：https だけ、末尾の / を除く。 */
+export function serverUrl(v: unknown): string | null {
+  if (typeof v !== 'string' || v.length > 256) return null
+  try {
+    const u = new URL(v.trim())
+    if (u.protocol !== 'https:' || !u.host || u.username || u.password || u.search || u.hash) return null
+    return u.href.replace(/\/+$/, '')
+  } catch {
+    return null
+  }
+}
+
+/** kind:10063 の server タグを、並びのとおりに。 */
+export function serversOf(event: Event | null): string[] {
+  const out: string[] = []
+  for (const t of event?.tags ?? []) {
+    if (t[0] !== 'server') continue
+    const s = serverUrl(t[1])
+    if (s && !out.includes(s)) out.push(s)
+  }
+  return out.slice(0, MAX_SERVERS)
+}
+
+export function serversOrDefault(listed: string[]): string[] {
+  return listed.length ? listed.slice(0, MAX_SERVERS) : [DEFAULT_SERVER]
+}
+
+export function authTemplate(verb: 'upload' | 'delete', hashes: string[], now = Math.floor(Date.now() / 1000)): EventTemplate {
+  return {
+    kind: AUTH_KIND,
+    created_at: now,
+    tags: [['t', verb], ...hashes.map((x) => ['x', x]), ['expiration', String(now + AUTH_SECONDS)]],
+    content: verb === 'upload' ? 'Upload blob' : 'Delete blob',
+  }
+}
+
+export function authorization(signed: Event): string {
+  return `Nostr ${btoa(JSON.stringify(signed))}`
+}
+
+async function request(url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, referrerPolicy: 'no-referrer', credentials: 'omit', cache: 'no-store' })
+  } catch {
+    throw new UploadError('network')
+  }
+}
+
+/** 1つのサーバーに送る（PUT /upload）。返事の sha256 が送ったものと合えば成功。 */
+export async function putBlob(server: string, bytes: Uint8Array, x: string, auth: string): Promise<void> {
+  const res = await request(`${server}/upload`, {
+    method: 'PUT',
+    headers: { Authorization: auth, 'Content-Type': 'application/octet-stream', 'X-SHA-256': x },
+    body: bytes as BodyInit,
+  })
+  if (!res.ok) throw new UploadError(REASON[res.status] ?? 'failed')
+  let body: { sha256?: unknown } | null = null
+  try {
+    body = await res.json()
+  } catch {
+    body = null
+  }
+  if (body?.sha256 !== x) throw new UploadError('failed')
+}
+
+/** 並びの先頭から送り、受け付けたサーバーを返す。どこも受け付けなければ最後の理由。 */
+export async function upload(servers: string[], bytes: Uint8Array, x: string, auth: string): Promise<string> {
+  let last = new UploadError('failed')
+  for (const s of servers) {
+    try {
+      await putBlob(s, bytes, x, auth)
+      return s
+    } catch (e) {
+      last = e instanceof UploadError ? e : new UploadError('failed')
+      if (last.code === 'auth') break
+    }
+  }
+  throw last
+}
+
+/** 取りに行く（GET /<sha256>）。バイト列の SHA-256 が名前と合うものだけ受け取る。 */
+export async function fetchBlob(servers: string[], x: string, signal?: AbortSignal): Promise<Uint8Array> {
+  if (!/^[0-9a-f]{64}$/.test(x)) throw new Error('bad hash')
+  for (const s of servers) {
+    const base = serverUrl(s)
+    if (!base) continue
+    try {
+      const res = await fetch(`${base}/${x}`, { referrerPolicy: 'no-referrer', credentials: 'omit', signal })
+      if (!res.ok) continue
+      const len = Number(res.headers.get('content-length') ?? 0)
+      if (len > MAX_BYTES) continue
+      const bytes = new Uint8Array(await res.arrayBuffer())
+      if (bytes.length > MAX_BYTES) continue
+      if ((await sha256Hex(bytes)) === x) return bytes
+    } catch (e) {
+      if ((e as { name?: string })?.name === 'AbortError') throw e
+    }
+  }
+  throw new Error('not found')
+}
+
+/** サーバーから消す（DELETE /<sha256>）。消せなくても、記録はもう残らないので失敗にしない。 */
+export async function deleteBlob(servers: string[], x: string, auth: string): Promise<void> {
+  await Promise.allSettled(
+    servers.map((s) => request(`${s}/${x}`, { method: 'DELETE', headers: { Authorization: auth } })),
+  )
+}
+
+const TEXT: Record<UploadCode, string> = {
+  auth: '写真のサーバーが署名を受け付けませんでした。もう一度お試しください。',
+  payment: '写真のサーバーが支払いを求めています。写真を追加できませんでした。',
+  refused: '写真のサーバーが、この写真を受け付けませんでした。',
+  size: '写真が大きすぎて、追加できませんでした。',
+  busy: '写真のサーバーが混み合っています。少し待ってから、もう一度お試しください。',
+  type: '写真のサーバーが、暗号化した写真を受け付けませんでした。',
+  network: '写真を送れませんでした。電波を確かめて、もう一度お試しください。',
+  failed: '写真を追加できませんでした。もう一度お試しください。',
+}
+
+export function uploadErrorText(e: unknown): string {
+  return e instanceof UploadError ? TEXT[e.code] : TEXT.failed
+}
