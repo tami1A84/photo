@@ -159,7 +159,14 @@ p {
   border-top: var(--hairline) solid var(--separator);
 }
 
+.avatar img {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
 .avatar {
+  overflow: hidden;
   display: inline-grid;
   place-items: center;
   flex: none;

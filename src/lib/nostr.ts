@@ -3,10 +3,14 @@
 
 import type { Event } from 'nostr-tools'
 import { verifyEvent } from 'nostr-tools/pure'
-import { relayUrl, type ProfileLike } from './format'
+import { httpsOnly, relayUrl, type ProfileLike } from './format'
 import { newer } from './records'
 
 const HEX64 = /^[0-9a-f]{64}$/
+
+export interface Profile extends ProfileLike {
+  picture?: string
+}
 const uniq = <T,>(xs: T[]) => [...new Set(xs)]
 
 export function isValid(e: Event): boolean {
@@ -51,13 +55,14 @@ export function inboxOf(e: Event | null): string[] {
   return out.slice(0, 3)
 }
 
-export function profileOf(e: Event | null): ProfileLike | null {
+/** プロフィール。写真の URL は https だけ（表示してよい人だけに使う：mayLoadPicture）。 */
+export function profileOf(e: Event | null): Profile | null {
   if (!e) return null
   try {
     const v = JSON.parse(e.content)
     if (!v || typeof v !== 'object') return null
     const s = (x: unknown) => (typeof x === 'string' && x.length <= 1000 ? x : undefined)
-    return { name: s(v.name), display_name: s(v.display_name), nip05: s(v.nip05) }
+    return { name: s(v.name), display_name: s(v.display_name), nip05: s(v.nip05), picture: httpsOnly(v.picture) ?? undefined }
   } catch {
     return null
   }
