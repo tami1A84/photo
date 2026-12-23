@@ -1,15 +1,22 @@
 // メモリーの音楽を流す（Web Audio）。Safari は、人が押した処理の中でしか音を出せないので、押したら unlockAudio()。
 // 流しているあいだは audioSession を playback にする（消音モードでも鳴る。Safari 16.4 から）。
 
-import { composeLoop, type Loop } from './music'
+import { composeScore, soundOf, type Score, type Stereo } from './music'
 
 let ctx: AudioContext | null = null
 let gain: GainNode | null = null
 let source: AudioBufferSourceNode | null = null
-let loop: Loop | null = null
+let score: Score | null = null
 let fadeTimer = 0
 
-export const musicLoop = () => (loop ??= composeLoop())
+export const musicScore = () => (score ??= composeScore())
+
+function bufferOf(context: AudioContext, { left, right }: Stereo): AudioBuffer {
+  const buffer = context.createBuffer(2, left.length, musicScore().sampleRate)
+  buffer.getChannelData(0).set(left)
+  buffer.getChannelData(1).set(right)
+  return buffer
+}
 
 function session(type: 'auto' | 'playback') {
   const s = (navigator as Navigator & { audioSession?: { type: string } }).audioSession
@@ -36,14 +43,11 @@ export function playMusic() {
   clearTimeout(fadeTimer)
   session('playback')
   if (!source) {
-    const { left, right, sampleRate } = musicLoop()
-    const buffer = ctx.createBuffer(2, left.length, sampleRate)
-    buffer.getChannelData(0).set(left)
-    buffer.getChannelData(1).set(right)
     gain = ctx.createGain()
     gain.connect(ctx.destination)
+    // 下の和音は繰り返し。写真の音は ringPhoto で重ねる
     source = ctx.createBufferSource()
-    source.buffer = buffer
+    source.buffer = bufferOf(ctx, musicScore().pad)
     source.loop = true
     source.connect(gain)
     source.start()
@@ -51,6 +55,15 @@ export function playMusic() {
   gain!.gain.cancelScheduledValues(ctx.currentTime)
   gain!.gain.value = 1
   void ctx.resume().catch(() => {})
+}
+
+/** 写真が替わったときの音（流しているあいだだけ）。 */
+export function ringPhoto(n: number, last: boolean) {
+  if (!ctx || !gain) return
+  const bell = ctx.createBufferSource()
+  bell.buffer = bufferOf(ctx, soundOf(musicScore(), n, last))
+  bell.connect(gain)
+  bell.start()
 }
 
 export function pauseMusic() {

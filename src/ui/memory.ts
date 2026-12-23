@@ -1,13 +1,13 @@
 // メモリーを流す画面（pattern.memory）。地は黒。写真はゆっくり寄りながら、次の写真へ溶けて移る。
 // 1回たたくと一時停止と再開、横に払うと前後、下に払うと閉じる。流しているあいだはバーを隠す。
 // 画面が消えないように、流しているあいだだけ Screen Wake Lock を使う（ホーム画面の Web アプリは iOS 18.4 から）。
-// 音楽はアプリで作った曲。消すと覚える。動画にして保存できる（memory-save.ts）。
+// 音楽はアプリで作った曲（写真が替わるたびに1音）。消すと覚える。動画にして保存できる（memory-save.ts）。
 
 import { button, h, replaceChildren } from '../lib/dom'
 import { icon } from '../lib/icons'
 import { fullUrl, type Item } from '../lib/store'
 import type { Memory } from '../lib/memories'
-import { fadeOutMusic, pauseMusic, playMusic, stopMusic, unlockAudio } from '../lib/soundtrack'
+import { fadeOutMusic, pauseMusic, playMusic, ringPhoto, stopMusic, unlockAudio } from '../lib/soundtrack'
 import { keepAwake } from './awake'
 import { saveVideoSheet } from './memory-save'
 import type { Sheet } from './common'
@@ -228,6 +228,7 @@ export function memoryScreen(memory: Memory, backHref: string, actions: { share:
     stage.append(frame)
     setTimeout(() => old.forEach((el) => el.remove()), FADE_MS)
     ready = true
+    if (soundOn && playing) ringPhoto(k, k === items.length - 1)
     arm()
     // 次の写真を先に用意する
     const after = items[k + 1]

@@ -1,30 +1,40 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
-import { composeLoop, musicChunk } from '../src/lib/music'
+import { composeScore, MELODY, musicChunk } from '../src/lib/music'
 import { placeOf, videoSize, zoomAt, FADE_S, SLIDE_S } from '../src/lib/video'
 import { FADE_MS, SLIDE_MS } from '../src/ui/memory'
 
 describe('メモリーの曲', () => {
-  const loop = composeLoop(8000)
+  const rate = 8000
+  const score = composeScore(rate)
+  const loud = (a: Float32Array) => a.reduce((m, v) => Math.max(m, Math.abs(v)), 0)
 
-  it('約27秒の繰り返し。音が割れず、左右があり、継ぎ目が跳ねない', () => {
-    expect(loop.left.length / loop.sampleRate).toBeCloseTo(26.67, 1)
-    let peak = 0
-    for (const ch of [loop.left, loop.right]) for (const v of ch) peak = Math.max(peak, Math.abs(v))
-    expect(peak).toBeGreaterThan(0.5)
-    expect(peak).toBeLessThanOrEqual(0.601)
-    expect(loop.left).not.toEqual(loop.right)
-    expect(Math.abs(loop.left[0]! - loop.left.at(-1)!)).toBeLessThan(0.1)
+  it('和音は32秒の繰り返しで、継ぎ目が跳ねない。鈴は@twigの8音と締め', () => {
+    expect(score.pad.left.length / rate).toBe(32)
+    expect(Math.abs(score.pad.left[0]! - score.pad.left.at(-1)!)).toBeLessThan(0.1)
+    expect(score.bells).toHaveLength(MELODY.length)
+    expect(MELODY.slice(0, 4)).toEqual([74, 76, 81, 88])
+    expect(loud(score.closing.left.slice(-10))).toBeLessThan(0.001)
   })
 
-  it('曲より長くても繰り返し、頭は小さく入り、終わりは消える', () => {
-    const total = loop.sampleRate * 40
-    const head = musicChunk(loop, 0, 10, total)
-    expect(head[0]).toBeCloseTo(0)
-    const tail = musicChunk(loop, total - 10, 10, total)
-    expect(Math.max(...tail.map(Math.abs))).toBeLessThan(0.001)
-    const again = musicChunk(loop, loop.left.length + 12000, 4, total)
-    expect([...again.slice(0, 4)]).toEqual([...loop.left.slice(12000, 16000).slice(0, 4)])
+  it('30枚分でも音が割れず、4秒ごとに次の音が鳴り、頭は入り、終わりは消える', () => {
+    const total = rate * 120
+    const all = musicChunk(score, 0, total, total, 29)
+    expect(loud(all)).toBeGreaterThan(0.2)
+    expect(loud(all)).toBeLessThan(0.95)
+    expect(all[0]).toBeCloseTo(0)
+    expect(loud(all.slice(total - 10, total))).toBeLessThan(0.001)
+    // 2枚目の頭で、鈴が足される
+    const beat = (k: number) => musicChunk(score, rate * 4 * k, 800, total, 29).slice(0, 800)
+    const pad = score.pad.left.slice(rate * 4, rate * 4 + 800)
+    expect(loud(beat(1).map((v, i) => v - pad[i]!))).toBeGreaterThan(0.1)
+  })
+
+  it('区切って作っても、続けて作ったものと同じ', () => {
+    const total = rate * 12
+    const whole = musicChunk(score, 0, total, total, 2)
+    const part = musicChunk(score, rate * 4, rate * 4, total, 2)
+    expect([...part.slice(0, 100)]).toEqual([...whole.slice(rate * 4, rate * 4 + 100)])
   })
 })
 

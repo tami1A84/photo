@@ -4,7 +4,7 @@
 
 import { AudioSample, AudioSampleSource, BufferTarget, canEncodeAudio, canEncodeVideo, CanvasSource, Mp4OutputFormat, Output } from 'mediabunny'
 import { musicChunk } from './music'
-import { musicLoop } from './soundtrack'
+import { musicScore } from './soundtrack'
 import type { Item } from './store'
 
 export const FPS = 30
@@ -83,8 +83,8 @@ export interface VideoResult {
 export async function makeMemoryVideo(o: VideoOptions): Promise<VideoResult> {
   const { width: W, height: H } = videoSize(o.portrait)
   if (!(await canEncodeVideo('avc', { width: W, height: H, bitrate: VIDEO_BITRATE }))) throw new Error('unsupported')
-  const loop = o.music ? musicLoop() : null
-  const sound = !!loop && (await canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: loop.sampleRate, bitrate: AUDIO_BITRATE }))
+  const score = o.music ? musicScore() : null
+  const sound = !!score && (await canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: score.sampleRate, bitrate: AUDIO_BITRATE }))
 
   // 次の写真を1枚だけ先に読む。読めないものは飛ばす
   let cursor = 0
@@ -174,16 +174,17 @@ export async function makeMemoryVideo(o: VideoOptions): Promise<VideoResult> {
           await new Promise((r) => setTimeout(r))
         }
       }
-      if (audio && loop) {
-        // 映像と同じところまで音を足す。最後の1枚で消えていく
-        const end = Math.round((n + 1) * SLIDE_S * loop.sampleRate)
+      if (audio && score) {
+        // 映像と同じところまで音を足す。最後の1枚で締めの音を鳴らして、消えていく
+        const end = Math.round((n + 1) * SLIDE_S * score.sampleRate)
         const total = following ? Number.MAX_SAFE_INTEGER : end
+        const lastSlide = following ? Number.MAX_SAFE_INTEGER : n
         const sample = new AudioSample({
-          data: musicChunk(loop, samples, end - samples, total) as Float32Array<ArrayBuffer>,
+          data: musicChunk(score, samples, end - samples, total, lastSlide) as Float32Array<ArrayBuffer>,
           format: 'f32-planar',
           numberOfChannels: 2,
-          sampleRate: loop.sampleRate,
-          timestamp: samples / loop.sampleRate,
+          sampleRate: score.sampleRate,
+          timestamp: samples / score.sampleRate,
         })
         await audio.add(sample)
         sample.close()
