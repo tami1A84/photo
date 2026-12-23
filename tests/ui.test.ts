@@ -28,6 +28,7 @@ beforeEach(() => {
   document.body.innerHTML = '<div id="app"></div>'
   state.me = ME
   state.lib.clear()
+  state.posted.clear()
   state.albums.clear()
   state.invites.clear()
 })
@@ -45,6 +46,34 @@ describe('画面の組み立て', () => {
     expect(cells.map((c) => c.dataset.key)).toEqual([`lib/${'2'.repeat(32)}`, `lib/${'1'.repeat(32)}`])
     expect(cells[0]!.querySelector('.fav')).not.toBeNull()
     expect([...s.el.querySelectorAll('.tab')].map((t) => t.textContent)).toEqual(['ライブラリ', 'コレクション'])
+  })
+
+  it('ライブラリ：Nostr に投稿した写真も日時の順に並び、選ぶと削除とアルバムは押せない', async () => {
+    state.lib.set('1'.repeat(32), item('1'.repeat(32), 200))
+    const pid = 'c'.repeat(32)
+    const pref = { x: '', key: '', iv: '', type: 'image/jpeg', w: 1, h: 1, size: 0 }
+    state.posted.set(pid, {
+      scope: 'posted',
+      id: pid,
+      coord: 'd'.repeat(64),
+      author: ME,
+      photo: { full: pref, thumb: pref, servers: [], taken: 100, added: 100, src: 'https://x.example/a.jpg' },
+      at: 100,
+    })
+    const s = photosScreen('lib')
+    document.body.append(s.el)
+    expect(s.el.querySelector('.count')?.textContent).toBe('2 項目')
+    const cells = [...s.el.querySelectorAll('.cell')] as HTMLElement[]
+    expect(cells.map((c) => c.dataset.key)).toEqual([`posted/${pid}`, `lib/${'1'.repeat(32)}`])
+    const { thumbUrl } = await import('../src/lib/store')
+    await expect(thumbUrl(state.posted.get(pid)!.photo)).resolves.toBe('https://x.example/a.jpg')
+    const select = [...s.el.querySelectorAll('button')].find((b) => b.textContent === '選択')!
+    select.click()
+    ;(s.el.querySelector(`[data-key="posted/${pid}"]`) as HTMLElement).click()
+    const action = (label: string) => s.el.querySelector(`.tabbar.selection [aria-label="${label}"]`) as HTMLButtonElement
+    expect(action('共有').disabled).toBe(false)
+    expect(action('共有アルバムに追加').disabled).toBe(true)
+    expect(action('削除').disabled).toBe(true)
   })
 
   it('コレクション：ピン留めと共有アルバム、新規のタイル', () => {

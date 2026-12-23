@@ -8,6 +8,7 @@ import { unlock } from './lib/unlock'
 import {
   findItem,
   invitesCount,
+  isPosted,
   itemsOf,
   load,
   refreshIfStale,
@@ -66,15 +67,18 @@ function viewer(scope: string, id: string): Screen {
   const back = backOf(scope)
   const v = viewerScreen(scope, items, id, back, {
     share: (i) => void shareItems([i]),
-    favorite: scope === 'lib' || scope === 'fav' ? (i) => void act(() => setFavorite(i as LibItem, !i.photo.fav)) : undefined,
+    favorite:
+      scope === 'lib' || scope === 'fav' ? (i) => void (!isPosted(i) && act(() => setFavorite(i as LibItem, !i.photo.fav))) : undefined,
     remove:
       scope === 'trash'
         ? (i) => void purgeAsk([i as LibItem])
         : album
           ? (i) => void removeAsk(album, [i as SharedItem])
-          : (i) => confirmAction(null, '写真を削除', () => void act(() => trash([i as LibItem]), '削除できませんでした。もう一度お試しください。'), true),
+          : (i) =>
+              !isPosted(i) &&
+              confirmAction(null, '写真を削除', () => void act(() => trash([i as LibItem]), '削除できませんでした。もう一度お試しください。'), true),
     restore: scope === 'trash' ? (i) => void act(() => restore([i as LibItem])) : undefined,
-    byline: album ? (i) => (i.author === state.me ? null : nameOf(i.author)) : undefined,
+    byline: album ? (i) => (i.author === state.me ? null : nameOf(i.author)) : (i) => (isPosted(i) ? '投稿' : null),
   })
   return {
     el: v.el,
