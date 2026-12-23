@@ -25,8 +25,11 @@ materials:
 
 ### アプリアイコン
 
-- 元の絵は `.ghost/materials/app-icon-source.jpg`（1024×1024、粘土の花。オーナーから受け取った絵、@twig の `photos.jpg` と同じ）。描き直さず、色も変えない。
-- `scripts/build-icons.py` で書き出す：`apple-touch-icon` 180px、32px、192px・512px（`any`）、512px の maskable（絵を76%に縮めて白い地の中央に）。角丸は付けない。地は透過にしない。
+- 元の絵は `.ghost/materials/app-icon-source.jpg`（1024×1024、粘土の花。オーナーから受け取った絵、@twig の `photos.jpg` と同じ）。描き直さず、色も変えない。アプリの中の画面で見せる絵（`art-*.png`）は、元の絵を縮めるだけ。
+- ホーム画面とタブのアイコンは、白い地を残さず、粘土の色を端まで（オーナーの依頼、2026-12-23）。元の絵の粘土の地を端まで延ばした
+  `.ghost/materials/app-icon-square.jpg` と、引きにして被写体を安全な円に収めた `app-icon-maskable.jpg` から書き出す。被写体は描き直さない。
+- `scripts/build-icons.py` で書き出す：`apple-touch-icon` 180px、32px、192px・512px（`any`）、512px の maskable。
+- 角丸は付けない（OSが付ける）。地は透過にしない。
 
 ### 画面とスクロール
 
