@@ -41,8 +41,9 @@ python3 scripts/build-icons.py  # アイコンを書き出し直す（Pillow が
 - `src/lib/album.ts` — 共有アルバムの鍵と、参加の知らせ（NIP-59）。
 - `src/lib/posted.ts` — Nostr に投稿した写真（kind:20、kind:1）を読む。ライブラリに並べるだけ。
 - `src/lib/store.ts` — 状態、読み込み、書き込み。
+- `src/lib/memories.ts` — メモリー（一年の振り返り）の写真を、撮った日時とお気に入りから選ぶ。
 - `src/lib/unlock.ts` — 押した処理の中でパスキーを開く（Safari の決まり）。
-- `src/ui/` — ライブラリ、コレクション、共有アルバム、写真を見る画面、シート、初回の画面。
+- `src/ui/` — ライブラリ、コレクション、共有アルバム、写真を見る画面、メモリー、シート、初回の画面。
 - `public/icons/` — `.ghost/materials/app-icon-square.jpg`・`app-icon-maskable.jpg` から `python3 scripts/build-icons.py` で書き出したアイコン（`art-*.png` はアプリの中で見せる元の絵）。
 
 ## ライセンス

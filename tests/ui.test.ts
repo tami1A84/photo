@@ -111,6 +111,68 @@ describe('画面の組み立て', () => {
   })
 })
 
+describe('メモリー', () => {
+  const at = (m: number) => Math.floor(new Date(2026, m, 1, 12).getTime() / 1000)
+  const posted = (id: string, m: number) => {
+    const pref = { x: '', key: '', iv: '', type: 'image/jpeg', w: 1, h: 1, size: 0 }
+    state.posted.set(id, {
+      scope: 'posted', id, coord: id, author: ME, at: at(m),
+      photo: { full: pref, thumb: pref, servers: [], taken: at(m), added: at(m), src: `https://x.example/${id[0]}.jpg` },
+    })
+  }
+
+  it('コレクションに年の表紙が出る。写真がないときは出さない', () => {
+    expect(collectionsScreen(() => {}).el.textContent).not.toContain('メモリー')
+    for (const [i, m] of [[1, 0], [2, 3], [3, 8]] as const) posted(String(i).repeat(32), m)
+    const s = collectionsScreen(() => {})
+    expect(s.el.textContent).toContain('メモリー')
+    expect(s.el.querySelector('a.memory-card')?.getAttribute('href')).toBe('#/m/2026')
+  })
+
+  it('流して、次の写真へ進み、最後で止まる。開けない写真は飛ばす', async () => {
+    vi.useFakeTimers()
+    const srcs: string[] = []
+    const desc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src')!
+    Object.defineProperty(HTMLImageElement.prototype, 'src', {
+      configurable: true,
+      set(this: HTMLImageElement, v: string) {
+        this.setAttribute('src', v)
+        srcs.push(v)
+        queueMicrotask(() => this.dispatchEvent(new Event(v.endsWith('/2.jpg') ? 'error' : 'load')))
+      },
+      get(this: HTMLImageElement) { return this.getAttribute('src') ?? '' },
+    })
+    try {
+      for (const [i, m] of [[1, 0], [2, 3], [3, 8]] as const) posted(String(i).repeat(32), m)
+      const { memoriesOf } = await import('../src/lib/memories')
+      const { libraryView } = await import('../src/lib/store')
+      const { memoryScreen, SLIDE_MS } = await import('../src/ui/memory')
+      const s = memoryScreen(memoriesOf(libraryView())[0]!, '#/c', { share: () => {} })
+      document.body.append(s.el)
+      const shown = () => [...s.el.querySelectorAll('.m-frame img')].at(-1)?.getAttribute('src')
+      const play = () => s.el.querySelectorAll('.v-action')[1]!.getAttribute('aria-label')
+      await vi.advanceTimersByTimeAsync(10)
+      expect(shown()).toBe('https://x.example/1.jpg')
+      expect(play()).toBe('一時停止')
+      await vi.advanceTimersByTimeAsync(SLIDE_MS)
+      expect(shown()).toBe('https://x.example/3.jpg')
+      await vi.advanceTimersByTimeAsync(SLIDE_MS)
+      expect(play()).toBe('もう一度')
+      ;(s.el.querySelectorAll('.v-action')[1] as HTMLButtonElement).click()
+      await vi.advanceTimersByTimeAsync(10)
+      expect(shown()).toBe('https://x.example/1.jpg')
+      ;(s.el.querySelector('.m-stage') as HTMLElement).click()
+      expect(play()).toBe('再生')
+      await vi.advanceTimersByTimeAsync(SLIDE_MS * 3)
+      expect(shown()).toBe('https://x.example/1.jpg')
+      s.destroy()
+    } finally {
+      Object.defineProperty(HTMLImageElement.prototype, 'src', desc)
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe('アバター', () => {
   it('自分と連絡先の人は写真、知らない人は頭文字', async () => {
     const { avatar } = await import('../src/ui/common')

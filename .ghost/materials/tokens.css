@@ -108,6 +108,8 @@
   --avatar: 32px;
   --check: 22px;                /* 選んだしるしの円 */
   --tile: 9.5rem;               /* コレクションの表紙の一辺 */
+  --memory-width: min(78vw, 20rem); /* メモリーの表紙の幅（高さは 4:5） */
+  --progress-height: 3px;       /* メモリーの進み具合の線 */
   --cover: 12rem;               /* 新規共有アルバムの表紙の一辺 */
   --focus-width: 2px;
   --hairline: 0.5px;
@@ -121,6 +123,9 @@
   --dur-fast: 120ms;
   --dur-normal: 240ms;
   --ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --dur-slide: 4000ms;          /* メモリーで1枚を見せる時間（src/ui/memory.ts の SLIDE_MS） */
+  --dur-crossfade: 800ms;       /* メモリーで次の写真へ溶ける時間（FADE_MS） */
+  --zoom-slide: 1.08;           /* メモリーで寄る大きさ */
 
   /* ── セーフエリア ─────────────────────────── */
   --safe-top: env(safe-area-inset-top, 0px);

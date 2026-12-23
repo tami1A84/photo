@@ -1,9 +1,10 @@
-// コレクション（pattern.collections）。参加の知らせ、ピン留め（お気に入り・最近削除した項目）、共有アルバム。
+// コレクション（pattern.collections）。参加の知らせ、メモリー（一年の振り返り）、ピン留め（お気に入り・最近削除した項目）、共有アルバム。
 // 区切りの見出しの右の丸いボタンで、たたむ・ひらく（端末に覚える）。
 
 import { button, h, replaceChildren } from '../lib/dom'
 import { icon } from '../lib/icons'
-import { albumName, favoriteItems, state, thumbUrl, trashedItems, visibleAlbums, type LibItem } from '../lib/store'
+import { memoriesOf, type Memory } from '../lib/memories'
+import { albumName, favoriteItems, fullUrl, libraryView, state, thumbUrl, trashedItems, visibleAlbums, type LibItem } from '../lib/store'
 import { glassButton, largeHeader, tabbar } from './bars'
 import { avatar } from './common'
 import { accountSheet, cover, inviteRow, newAlbumSheet, pickFiles } from './sheets'
@@ -54,6 +55,20 @@ function photoTile(href: string, label: string, item: LibItem | undefined, iconN
   return el
 }
 
+/** メモリーの表紙。先に小さい写真を出して、届いたら見る写真に差し替える。 */
+function memoryCard(m: Memory) {
+  const img = h('img', { alt: '', decoding: 'async', referrerpolicy: 'no-referrer' })
+  let sharp = false
+  void thumbUrl(m.cover.photo).then((u) => !sharp && (img.src = u), () => {})
+  void fullUrl(m.cover.photo).then((u) => ((sharp = true), (img.src = u)), () => {})
+  return h(
+    'a',
+    { class: 'tile memory-card', href: `#/m/${m.year}` },
+    img,
+    h('span', { class: 'tile-label' }, `${m.year}年`, h('span', { class: 'tile-sub' }, '一年の振り返り')),
+  )
+}
+
 export function collectionsScreen(onSignOut: () => void) {
   const root = h('main', { class: 'collections' })
 
@@ -62,6 +77,7 @@ export function collectionsScreen(onSignOut: () => void) {
     const favs = favoriteItems()
     const trashed = trashedItems()
     const albums = visibleAlbums()
+    const memories = memoriesOf(libraryView())
     const invites = [...state.invites.values()].sort((a, b) => b.at - a.at)
 
     const shelf = (...tiles: HTMLElement[]) => h('div', { class: 'shelf' }, ...tiles)
@@ -81,6 +97,7 @@ export function collectionsScreen(onSignOut: () => void) {
         right: [button({ class: 'glass-button round me', 'aria-label': '自分', onclick: () => accountSheet(onSignOut) }, avatar(me))],
       }),
       invites.length ? section('invites', '参加の知らせ', null, h('div', { class: 'group invites' }, ...invites.map(inviteRow))) : null,
+      memories.length ? section('memories', 'メモリー', null, shelf(...memories.map(memoryCard))) : null,
       section(
         'pinned',
         'ピン留め',

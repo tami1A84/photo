@@ -1288,3 +1288,135 @@ body[data-screen='viewer'] {
   animation-duration: var(--dur-normal);
   animation-timing-function: var(--ease);
 }
+
+/* ── メモリー（pattern.memory）：コレクションの表紙と、流す画面 ─────── */
+.tile.memory-card {
+  width: var(--memory-width);
+  height: auto;
+  aspect-ratio: 4 / 5;
+  border-radius: var(--radius-surface);
+}
+.tile.memory-card .tile-label {
+  font: var(--text-section);
+  left: var(--gap-lg);
+  right: var(--gap-lg);
+  bottom: var(--gap-lg);
+  display: block;
+}
+.tile-sub {
+  display: block;
+  font: var(--text-label);
+}
+body[data-screen='memory'] {
+  background: var(--viewer-bg);
+  overflow: hidden;
+}
+.memory {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: var(--viewer-bg);
+  color: var(--viewer-label);
+  overflow: hidden;
+  view-transition-name: viewer;
+}
+.m-stage {
+  position: absolute;
+  inset: 0;
+  touch-action: pinch-zoom;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.m-frame {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--viewer-bg);
+  animation: m-fade var(--dur-crossfade) var(--ease) both;
+}
+.m-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  animation: m-zoom calc(var(--dur-slide) + var(--dur-crossfade)) linear both;
+}
+.m-frame.fill img {
+  object-fit: cover;
+}
+.m-frame.alt img {
+  animation-direction: reverse;
+}
+.memory.paused .m-frame img {
+  animation-play-state: paused;
+}
+@keyframes m-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes m-zoom {
+  to {
+    transform: scale(var(--zoom-slide));
+  }
+}
+.m-card {
+  position: absolute;
+  left: calc(var(--inset-page) + var(--safe-left));
+  right: calc(var(--inset-page) + var(--safe-right));
+  bottom: calc(var(--tabbar) + var(--gap-xl) * 2 + var(--safe-bottom));
+  text-shadow: var(--photo-text-shadow);
+  pointer-events: none;
+  transition: opacity var(--dur-crossfade) var(--ease);
+}
+.m-card h1 {
+  font: var(--text-large);
+}
+.m-card p {
+  font: var(--text-count);
+}
+.m-card.gone {
+  opacity: 0;
+}
+.m-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: grid;
+  gap: var(--gap-sm);
+  padding: calc(var(--gap-sm) + var(--safe-top)) calc(var(--inset-page) + var(--safe-right)) 0 calc(var(--inset-page) + var(--safe-left));
+  text-shadow: var(--photo-text-shadow);
+}
+.m-progress {
+  height: var(--progress-height);
+  border-radius: var(--radius-control);
+  background: var(--viewer-pressed);
+  overflow: hidden;
+}
+.m-progress-fill {
+  display: block;
+  height: 100%;
+  width: calc(var(--p, 0) * 100%);
+  background: var(--viewer-label);
+  transition: width var(--dur-normal) var(--ease);
+}
+.m-head {
+  display: grid;
+  grid-template-columns: var(--glass-size) 1fr var(--glass-size);
+  align-items: center;
+  justify-items: center;
+}
+.memory.bare .m-head,
+.memory.bare .v-bottom {
+  opacity: 0;
+  pointer-events: none;
+}
+.m-head {
+  transition: opacity var(--dur-normal) var(--ease);
+}
+@media (prefers-reduced-motion: reduce) {
+  .m-frame img {
+    animation: none;
+  }
+}
