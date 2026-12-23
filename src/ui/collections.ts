@@ -4,6 +4,7 @@
 import { button, h, replaceChildren } from '../lib/dom'
 import { icon } from '../lib/icons'
 import { memoriesOf, type Memory } from '../lib/memories'
+import { unlockAudio } from '../lib/soundtrack'
 import { albumName, favoriteItems, fullUrl, libraryView, state, thumbUrl, trashedItems, visibleAlbums, type LibItem } from '../lib/store'
 import { glassButton, largeHeader, tabbar } from './bars'
 import { avatar } from './common'
@@ -63,7 +64,8 @@ function memoryCard(m: Memory) {
   void fullUrl(m.cover.photo).then((u) => ((sharp = true), (img.src = u)), () => {})
   return h(
     'a',
-    { class: 'tile memory-card', href: `#/m/${m.year}` },
+    // 音楽は、押した処理の中でしか鳴らせない（Safari）
+    { class: 'tile memory-card', href: `#/m/${m.year}`, onclick: () => unlockAudio() },
     img,
     h('span', { class: 'tile-label' }, `${m.year}年`, h('span', { class: 'tile-sub' }, '一年の振り返り')),
   )

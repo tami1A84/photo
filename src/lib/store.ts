@@ -707,14 +707,18 @@ export function fullUrl(photo: Photo): Promise<string> {
 
 /** 投稿した写真を取りに行く（サーバーが CORS を許していなければ失敗する）。 */
 async function fetchPosted(url: string): Promise<Blob> {
-  const res = await fetch(url, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer' })
+  // img で先に読んだもの（CORS なし）がキャッシュに残っていると Safari が断るので、取り直す
+  const res = await fetch(url, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'reload' })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return res.blob()
 }
 
+/** 見るための写真の中身（復号した写真。投稿した写真はそのまま）。 */
+export const blobOf = (item: Item): Promise<Blob> => (item.photo.src ? fetchPosted(item.photo.src) : fetchAndOpen(item.photo.servers, item.photo.full))
+
 /** 共有シートに渡すファイル（復号した写真。投稿した写真はそのまま）。 */
 export async function fileOf(item: Item): Promise<File> {
-  const blob = item.photo.src ? await fetchPosted(item.photo.src) : await fetchAndOpen(item.photo.servers, item.photo.full)
+  const blob = await blobOf(item)
   const type = (item.photo.src && blob.type.startsWith('image/') ? blob.type : item.photo.full.type) || 'image/jpeg'
   const ext = ({ 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'image/avif': 'avif', 'image/heic': 'heic' } as Record<string, string>)[type] ?? 'jpg'
   const d = new Date(item.photo.taken * 1000)

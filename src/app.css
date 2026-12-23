@@ -1420,3 +1420,18 @@ body[data-screen='memory'] {
     animation: none;
   }
 }
+
+/* 動画を作っているあいだの進み具合 */
+.save-progress {
+  height: var(--progress-height);
+  border-radius: var(--radius-control);
+  background: var(--fill-quiet);
+  overflow: hidden;
+}
+.save-progress-fill {
+  display: block;
+  height: 100%;
+  width: calc(var(--p, 0) * 100%);
+  background: var(--tint);
+  transition: width var(--dur-normal) var(--ease);
+}
