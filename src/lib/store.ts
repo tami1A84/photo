@@ -54,6 +54,7 @@ import {
   type Invite,
 } from './album'
 import { keys } from './keys'
+import { deletedNotes, parsePosted, photosOfPost, KIND_DELETE, KIND_NOTE, KIND_PICTURE, type PostedPhoto } from './posted'
 
 // ── 形 ─────────────────────────────
 
@@ -75,7 +76,20 @@ export interface SharedItem {
   at: number
 }
 
-export type Item = LibItem | SharedItem
+/** Nostr に投稿した写真。ライブラリに並べるだけ（お気に入り・削除・アルバムには入れない）。 */
+export interface PostedItem {
+  scope: 'posted'
+  id: string
+  /** 投稿の id */
+  coord: string
+  author: string
+  photo: Photo
+  at: number
+}
+
+export type Item = LibItem | SharedItem | PostedItem
+
+export const isPosted = (i: Item): i is PostedItem => i.scope === 'posted'
 
 export interface Album {
   pk: string
@@ -118,6 +132,8 @@ export interface State {
   relays: Relays
   servers: string[]
   lib: Map<string, LibItem>
+  /** Nostr に投稿した写真 */
+  posted: Map<string, PostedItem>
   albums: Map<string, Album>
   invites: Map<string, Invite>
   pending: Pending[]
@@ -134,6 +150,7 @@ export const state: State = {
   relays: { read: [], write: [], inbox: [] },
   servers: [],
   lib: new Map(),
+  posted: new Map(),
   albums: new Map(),
   invites: new Map(),
   pending: [],
@@ -353,6 +370,49 @@ export async function start(pk: string) {
   }
   const invites = await db.all<Invite>('meta').then((xs) => xs.filter((x): x is Invite => !!x && typeof x === 'object' && 'sk' in x))
   for (const inv of invites) if (!state.albums.has(inv.album) && !declined.has(inv.album)) state.invites.set(inv.album, inv)
+  const posted = await db.get<unknown[]>('meta', 'posted')
+  if (Array.isArray(posted)) setPosted(posted.map(parsePosted).filter((p): p is PostedPhoto => !!p))
+  emit()
+}
+
+function postedItem(p: PostedPhoto, author: string): PostedItem {
+  const ref = { x: '', key: '', iv: '', type: p.type, w: p.w, h: p.h, size: 0 }
+  const photo: Photo = { full: ref, thumb: ref, servers: [], taken: p.at, added: p.at, src: p.url }
+  if (p.thumb) photo.thumbSrc = p.thumb
+  return { scope: 'posted', id: p.id, coord: p.note, author, photo, at: p.at }
+}
+
+function setPosted(list: PostedPhoto[]) {
+  const me = state.me
+  if (!me) return
+  state.posted.clear()
+  for (const p of list) state.posted.set(p.id, postedItem(p, me))
+}
+
+/** 投稿の読み先：自分の書き込み用リレー（投稿が置いてあるところ）と yabu.me。 */
+const postRelays = () => uniq([...state.relays.write, ...state.relays.read, FALLBACK]).slice(0, 6)
+
+/** Nostr に投稿した写真を読む（kind:20 と kind:1）。消した投稿（kind:5）は出さない。読むだけ。 */
+async function loadPosted(me: string) {
+  const relays = postRelays()
+  const [pictures, notes, deletes] = await Promise.all([
+    queryAll(relays, { kinds: [KIND_PICTURE], authors: [me] }, 8),
+    queryAll(relays, { kinds: [KIND_NOTE], authors: [me] }, 8),
+    queryAll(relays, { kinds: [KIND_DELETE], authors: [me] }, 4),
+  ])
+  if (state.me !== me) return
+  const gone = deletedNotes(deletes, me)
+  const seen = new Set<string>()
+  const list: PostedPhoto[] = []
+  for (const e of [...pictures, ...notes]) {
+    if (seen.has(e.id) || gone.has(e.id)) continue
+    seen.add(e.id)
+    list.push(...photosOfPost(e, me))
+  }
+  // リレーから何も返らなかったときは、端末に保存したものを残す
+  if (!list.length && !pictures.length && !notes.length) return
+  setPosted(list)
+  void db.put('meta', 'posted', list)
   emit()
 }
 
@@ -383,6 +443,7 @@ export async function load() {
   if (!serverEvent) serverEvent = newestOf(await query(readRelays(), { kinds: [SERVER_LIST_KIND], authors: [me] }, 3000), me, SERVER_LIST_KIND)
   state.servers = serversOrDefault(serversOf(serverEvent))
   emit()
+  void loadPosted(me).catch(() => {})
 
   const [mine, wraps] = await Promise.all([
     queryAll(readRelays(), { kinds: [KIND_APP], authors: [me] }),
@@ -480,6 +541,7 @@ export async function signOutAndForget(pk: string) {
   })
   state.names.clear()
   state.lib.clear()
+  state.posted.clear()
   state.albums.clear()
   state.invites.clear()
   latest.clear()
@@ -493,6 +555,10 @@ export const byAdded = (a: Item, b: Item) => a.photo.added - b.photo.added || a.
 
 export function libraryItems(): LibItem[] {
   return [...state.lib.values()].filter((i) => !i.photo.trashed).sort(byTaken)
+}
+/** ライブラリの画面：この端末から足した写真と、Nostr に投稿した写真を、撮った（投稿した）日時の順に。 */
+export function libraryView(): Item[] {
+  return [...libraryItems(), ...state.posted.values()].sort(byTaken)
 }
 export function favoriteItems(): LibItem[] {
   return libraryItems().filter((i) => i.photo.fav)
@@ -542,7 +608,7 @@ export function pendingFor(target: string): Pending[] {
 }
 
 export function itemsOf(scope: string): Item[] {
-  if (scope === 'lib') return libraryItems()
+  if (scope === 'lib') return libraryView()
   if (scope === 'fav') return favoriteItems()
   if (scope === 'trash') return trashedItems()
   const a = state.albums.get(scope)
@@ -595,6 +661,8 @@ async function fetchAndOpen(servers: string[], ref: BlobRef): Promise<Blob> {
 }
 
 export function thumbUrl(photo: Photo): Promise<string> {
+  // 投稿した写真は、そのまま img に渡す（暗号化していない）
+  if (photo.src) return Promise.resolve(photo.thumbSrc ?? photo.src)
   const ref = photo.thumb
   const hit = thumbUrls.get(ref.x)
   if (hit) {
@@ -619,6 +687,7 @@ export function thumbUrl(photo: Photo): Promise<string> {
 }
 
 export function fullUrl(photo: Photo): Promise<string> {
+  if (photo.src) return Promise.resolve(photo.src)
   const ref = photo.full
   const hit = fullUrls.get(ref.x)
   if (hit) return Promise.resolve(hit)
@@ -636,13 +705,21 @@ export function fullUrl(photo: Photo): Promise<string> {
   return p
 }
 
-/** 共有シートに渡すファイル（復号した写真）。 */
+/** 投稿した写真を取りに行く（サーバーが CORS を許していなければ失敗する）。 */
+async function fetchPosted(url: string): Promise<Blob> {
+  const res = await fetch(url, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer' })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return res.blob()
+}
+
+/** 共有シートに渡すファイル（復号した写真。投稿した写真はそのまま）。 */
 export async function fileOf(item: Item): Promise<File> {
-  const blob = await fetchAndOpen(item.photo.servers, item.photo.full)
-  const ext = item.photo.full.type === 'image/png' ? 'png' : 'jpg'
+  const blob = item.photo.src ? await fetchPosted(item.photo.src) : await fetchAndOpen(item.photo.servers, item.photo.full)
+  const type = (item.photo.src && blob.type.startsWith('image/') ? blob.type : item.photo.full.type) || 'image/jpeg'
+  const ext = ({ 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'image/avif': 'avif', 'image/heic': 'heic' } as Record<string, string>)[type] ?? 'jpg'
   const d = new Date(item.photo.taken * 1000)
   const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
-  return new File([blob], `IMG_${stamp}_${item.id.slice(0, 6)}.${ext}`, { type: item.photo.full.type })
+  return new File([blob], `IMG_${stamp}_${item.id.slice(0, 6)}.${ext}`, { type })
 }
 
 // ── 書く（人が押したときだけ） ──────────────────
@@ -1008,7 +1085,8 @@ export async function leaveAlbum(a: Album) {
 
 /** ライブラリの写真をアルバムに入れる。写真はもう送ってあるので、記録だけを書く。 */
 export async function addToAlbum(a: Album, items: Item[]) {
-  for (const i of items) {
+  // 投稿した写真は入れない（暗号化した写真ではない。送り直しもしない）
+  for (const i of items.filter((x) => !isPosted(x))) {
     const r: RecordType = { type: 'shared', album: a.pk, id: randomId() }
     const photo: Photo = { full: i.photo.full, thumb: i.photo.thumb, servers: i.photo.servers, taken: i.photo.taken, added: now() }
     const plain = JSON.stringify(photo)

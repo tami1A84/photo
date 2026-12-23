@@ -1273,6 +1273,9 @@ body[data-screen='viewer'] {
   border-radius: var(--radius-control);
   color: var(--viewer-label);
 }
+.v-action[hidden] {
+  display: none;
+}
 .v-action:active {
   background: var(--viewer-pressed);
 }

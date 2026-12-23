@@ -6,6 +6,7 @@ import {
   albumName,
   canRemove,
   fileOf,
+  isPosted,
   itemsOf,
   pendingFor,
   purge,
@@ -48,7 +49,18 @@ export async function shareItems(items: Item[]) {
         setTimeout(() => URL.revokeObjectURL(url), 1000)
       }
   } catch (e) {
-    if (!isUserCancel(e)) errorSheet('写真を開けませんでした。もう一度お試しください。')
+    if (isUserCancel(e)) return
+    // 投稿した写真のサーバーが取りに行くのを断るときは、写真の URL を渡す
+    if (items.every(isPosted) && navigator.share) {
+      const urls = items.slice(0, 30).map((i) => i.photo.src!)
+      try {
+        await navigator.share(urls.length === 1 ? { url: urls[0]! } : { text: urls.join('\n') })
+        return
+      } catch (e2) {
+        if (isUserCancel(e2)) return
+      }
+    }
+    errorSheet('写真を開けませんでした。もう一度お試しください。')
   }
 }
 
@@ -138,11 +150,13 @@ export function photosScreen(scope: Scope) {
       bottomSlot.replaceChildren(
         selectionBar(n, [
           { label: '共有', icon: 'share', onclick: () => void shareItems(chosen()) },
-          { label: '共有アルバムに追加', icon: 'album', onclick: () => openAlbumPicker(chosen(), endSelect) },
+          // 投稿した写真は、アルバムに入れない・ここから消さない（読むだけ）
+          { label: '共有アルバムに追加', icon: 'album', disabled: chosen().some(isPosted), onclick: () => openAlbumPicker(chosen(), endSelect) },
           {
             label: '削除',
             icon: 'trash',
             destructive: true,
+            disabled: chosen().some(isPosted),
             onclick: () => void act(() => trash(chosen() as LibItem[]).then(endSelect), '削除できませんでした。もう一度お試しください。'),
           },
         ]),

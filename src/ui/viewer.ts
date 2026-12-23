@@ -27,8 +27,16 @@ export function viewerScreen(scope: string, items: Item[], startId: string, back
     h('div', { class: 'v-title' }, title, sub),
     h('span'),
   )
+  // Nostr に投稿した写真は、見る・共有するだけ（お気に入り・削除・復元は出さない）
+  const readOnly = (i: Item | undefined) => i?.scope === 'posted'
   const fav = actions.favorite
     ? button({ class: 'v-action', 'aria-label': 'お気に入り', onclick: () => actions.favorite!(items[index]!) }, icon('heart'))
+    : null
+  const restoreBtn = actions.restore
+    ? button({ class: 'v-action', 'aria-label': '復元', onclick: () => actions.restore!(items[index]!) }, icon('restore'))
+    : null
+  const removeBtn = actions.remove
+    ? button({ class: 'v-action', 'aria-label': '削除', onclick: () => actions.remove!(items[index]!) }, icon('trash'))
     : null
   const bottom = h(
     'nav',
@@ -38,12 +46,8 @@ export function viewerScreen(scope: string, items: Item[], startId: string, back
       { class: 'glass-capsule dark v-actions' },
       button({ class: 'v-action', 'aria-label': '共有', onclick: () => actions.share(items[index]!) }, icon('share')),
       fav,
-      actions.restore
-        ? button({ class: 'v-action', 'aria-label': '復元', onclick: () => actions.restore!(items[index]!) }, icon('restore'))
-        : null,
-      actions.remove
-        ? button({ class: 'v-action', 'aria-label': '削除', onclick: () => actions.remove!(items[index]!) }, icon('trash'))
-        : null,
+      restoreBtn,
+      removeBtn,
     ),
   )
 
@@ -60,6 +64,7 @@ export function viewerScreen(scope: string, items: Item[], startId: string, back
     title.textContent = when.format(d)
     const by = actions.byline?.(item)
     sub.textContent = by ? `${time.format(d)}・${by}` : time.format(d)
+    for (const b of [fav, restoreBtn, removeBtn]) if (b) b.hidden = readOnly(item)
     if (fav) {
       const on = item.scope === 'lib' && !!item.photo.fav
       fav.classList.toggle('on', on)
@@ -102,7 +107,13 @@ export function viewerScreen(scope: string, items: Item[], startId: string, back
   })
 
   function slide(item: Item): HTMLElement {
-    const img = h('img', { alt: '', decoding: 'async', width: item.photo.full.w, height: item.photo.full.h })
+    const known = item.photo.full.w > 1 && item.photo.full.h > 1
+    const img = h('img', {
+      alt: '',
+      decoding: 'async',
+      referrerpolicy: 'no-referrer',
+      ...(known ? { width: item.photo.full.w, height: item.photo.full.h } : {}),
+    })
     const zoom = h('div', { class: 'v-zoom' }, img)
     const s = h('div', { class: 'v-slide' }, zoom)
     let scale = 1

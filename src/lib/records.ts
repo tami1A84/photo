@@ -76,6 +76,13 @@ export interface Photo {
   fav?: boolean
   /** ライブラリだけ：「最近削除した項目」に入れた日時 */
   trashed?: number
+  /**
+   * Nostr に投稿した写真（暗号化していない）だけ：見る URL。あれば full と thumb の鍵は空で、使わない。
+   * 暗号化した記録からは読まない（parsePhoto は入れない）。
+   */
+  src?: string
+  /** 投稿した写真の、格子で使う小さい写真（imeta の thumb） */
+  thumbSrc?: string
 }
 
 export interface AlbumDef {
