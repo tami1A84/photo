@@ -10,6 +10,8 @@ const PATHS: Record<string, string> = {
   copy: 'M9 9h10v10H9V9ZM5 15V5h10',
   more: 'M6 12h.01M12 12h.01M18 12h.01',
   search: 'M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13ZM15.3 15.3 20 20',
+  play: 'M8 5.5v13l10.5-6.5L8 5.5Z',
+  pause: 'M9 6v12M15 6v12',
   share: 'M12 15V4M8 7.5 12 4l4 3.5M6 11v8.5h12V11',
   // 写真のアプリだけのもの
   down: 'm6 9.5 6 6 6-6',

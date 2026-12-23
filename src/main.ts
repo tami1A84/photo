@@ -1,4 +1,4 @@
-// 起動と画面の切り替え。画面は hash で開ける（#/、#/c、#/fav、#/trash、#/a/<アルバム>、#/v/<場所>/<写真>）。
+// 起動と画面の切り替え。画面は hash で開ける（#/、#/c、#/fav、#/trash、#/a/<アルバム>、#/v/<場所>/<写真>、#/m/<年>）。
 
 import './app.css'
 import { button, h, replaceChildren } from './lib/dom'
@@ -10,6 +10,7 @@ import {
   invitesCount,
   isPosted,
   itemsOf,
+  libraryView,
   load,
   refreshIfStale,
   setFavorite,
@@ -24,7 +25,9 @@ import {
   type SharedItem,
 } from './lib/store'
 import { isUserCancel, nameOf, transition } from './ui/common'
+import { memoriesOf } from './lib/memories'
 import { collectionsScreen } from './ui/collections'
+import { memoryScreen } from './ui/memory'
 import { photosScreen, purgeAsk, removeAsk, shareItems } from './ui/photos'
 import { act, confirmAction, maybeConfirmSend } from './ui/sheets'
 import { signinScreen } from './ui/signin'
@@ -36,6 +39,7 @@ type Route =
   | { name: 'photos'; scope: string }
   | { name: 'collections' }
   | { name: 'viewer'; scope: string; id: string }
+  | { name: 'memory'; year: number }
 
 function route(): Route {
   const hash = location.hash.replace(/^#/, '') || '/'
@@ -43,6 +47,7 @@ function route(): Route {
   if (hash === '/c') return { name: 'collections' }
   if (hash === '/fav') return { name: 'photos', scope: 'fav' }
   if (hash === '/trash') return { name: 'photos', scope: 'trash' }
+  if ((m = /^\/m\/(\d{4})$/.exec(hash))) return { name: 'memory', year: Number(m[1]) }
   if ((m = /^\/a\/([0-9a-f]{64})$/.exec(hash))) return { name: 'photos', scope: m[1]! }
   if ((m = /^\/v\/(lib|fav|trash|[0-9a-f]{64})\/([0-9a-f]{32})$/.exec(hash))) return { name: 'viewer', scope: m[1]!, id: m[2]! }
   return { name: 'photos', scope: 'lib' }
@@ -56,6 +61,9 @@ interface Screen {
   destroy?: () => void
   restoreScroll?: (y: number) => void
 }
+
+/** 画面いっぱいに重なる画面（写真を見る、メモリー）の screenKey か。 */
+const isFull = (key: string) => key.startsWith('viewer') || key.startsWith('#/m/')
 
 let screen: Screen | null = null
 let screenKey = ''
@@ -113,7 +121,7 @@ function render(force = false) {
     lockPill()
     return
   }
-  if (screen && !screenKey.startsWith('viewer')) scrolls.set(screenKey, window.scrollY)
+  if (screen && !isFull(screenKey)) scrolls.set(screenKey, window.scrollY)
   screen?.destroy?.()
   screenKey = key
   document.body.dataset.screen = r.name
@@ -123,6 +131,13 @@ function render(force = false) {
       return
     }
     screen = viewer(r.scope, r.id)
+  } else if (r.name === 'memory') {
+    const memory = memoriesOf(libraryView()).find((m) => m.year === r.year)
+    if (!memory) {
+      location.hash = '#/c'
+      return
+    }
+    screen = memoryScreen(memory, '#/c', { share: (i) => void shareItems([i]) })
   } else if (r.name === 'collections') screen = collectionsScreen(onSignOut)
   else {
     if (r.scope.length === 64 && !state.albums.has(r.scope)) {
@@ -141,7 +156,8 @@ function render(force = false) {
 /** 新しい記録を開くのに Face ID が要るとき、押せる1つのボタン（押した処理の中で Face ID を出す）。 */
 let pill: HTMLElement | null = null
 function lockPill() {
-  const want = state.locked && route().name !== 'viewer'
+  const name = route().name
+  const want = state.locked && name !== 'viewer' && name !== 'memory'
   if (!want) {
     pill?.remove()
     pill = null
@@ -175,9 +191,8 @@ function begin(pubkey: string) {
 
 window.addEventListener('hashchange', () => {
   const r = route()
-  const toViewer = r.name === 'viewer' && !screenKey.startsWith('viewer')
-  const fromViewer = r.name !== 'viewer' && screenKey.startsWith('viewer')
-  if (toViewer || fromViewer) transition(() => render())
+  const full = r.name === 'viewer' || r.name === 'memory'
+  if (full !== isFull(screenKey)) transition(() => render())
   else render()
 })
 
