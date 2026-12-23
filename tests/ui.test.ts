@@ -151,6 +151,13 @@ describe('メモリー', () => {
       document.body.append(s.el)
       const shown = () => [...s.el.querySelectorAll('.m-frame img')].at(-1)?.getAttribute('src')
       const play = () => s.el.querySelectorAll('.v-action')[1]!.getAttribute('aria-label')
+      const sound = s.el.querySelector('[aria-label="音楽"]') as HTMLButtonElement
+      expect(sound.getAttribute('aria-pressed')).toBe('true')
+      sound.click()
+      expect(sound.getAttribute('aria-pressed')).toBe('false')
+      expect(localStorage.getItem('photo:memory-sound')).toBe('off')
+      sound.click()
+      expect(s.el.querySelector('[aria-label="動画を保存"]')).not.toBeNull()
       await vi.advanceTimersByTimeAsync(10)
       expect(shown()).toBe('https://x.example/1.jpg')
       expect(play()).toBe('一時停止')

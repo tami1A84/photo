@@ -1,6 +1,6 @@
 // 骨組み（HTML、CSS、JS、アイコン）をキャッシュする（platform.safari）。
 // 骨組みを変えたら CACHE の番号を上げる。リレーとの通信（WebSocket）、写真のサーバーには触らない。
-const CACHE = 'photo-shell-v3'
+const CACHE = 'photo-shell-v4'
 const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/art-512.png', '/icons/apple-touch-icon.png']
 
 self.addEventListener('install', (e) => {

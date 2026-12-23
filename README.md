@@ -42,6 +42,8 @@ python3 scripts/build-icons.py  # アイコンを書き出し直す（Pillow が
 - `src/lib/posted.ts` — Nostr に投稿した写真（kind:20、kind:1）を読む。ライブラリに並べるだけ。
 - `src/lib/store.ts` — 状態、読み込み、書き込み。
 - `src/lib/memories.ts` — メモリー（一年の振り返り）の写真を、撮った日時とお気に入りから選ぶ。
+- `src/lib/music.ts`・`src/lib/soundtrack.ts` — メモリーの曲（端末で計算して作る）と、流すところ。
+- `src/lib/video.ts` — メモリーを MP4 にする（WebCodecs と mediabunny）。
 - `src/lib/unlock.ts` — 押した処理の中でパスキーを開く（Safari の決まり）。
 - `src/ui/` — ライブラリ、コレクション、共有アルバム、写真を見る画面、メモリー、シート、初回の画面。
 - `public/icons/` — `.ghost/materials/app-icon-square.jpg`・`app-icon-maskable.jpg` から `python3 scripts/build-icons.py` で書き出したアイコン（`art-*.png` はアプリの中で見せる元の絵）。

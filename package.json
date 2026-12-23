@@ -12,6 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "mediabunny": "^1.66.8",
     "nosskey-sdk": "^0.3.1",
     "nostr-tools": "^2.26.1"
   },

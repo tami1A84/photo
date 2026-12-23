@@ -1,18 +1,32 @@
 // メモリーを流す画面（pattern.memory）。地は黒。写真はゆっくり寄りながら、次の写真へ溶けて移る。
 // 1回たたくと一時停止と再開、横に払うと前後、下に払うと閉じる。流しているあいだはバーを隠す。
 // 画面が消えないように、流しているあいだだけ Screen Wake Lock を使う（ホーム画面の Web アプリは iOS 18.4 から）。
+// 音楽はアプリで作った曲。消すと覚える。動画にして保存できる（memory-save.ts）。
 
 import { button, h, replaceChildren } from '../lib/dom'
 import { icon } from '../lib/icons'
 import { fullUrl, type Item } from '../lib/store'
 import type { Memory } from '../lib/memories'
+import { fadeOutMusic, pauseMusic, playMusic, stopMusic, unlockAudio } from '../lib/soundtrack'
+import { keepAwake } from './awake'
+import { saveVideoSheet } from './memory-save'
+import type { Sheet } from './common'
 
 /** 1枚を見せる時間（tokens.css の --dur-slide と同じ）。 */
 export const SLIDE_MS = 4000
 /** 溶けて移る時間（tokens.css の --dur-crossfade と同じ）。 */
-const FADE_MS = 800
+export const FADE_MS = 800
 /** 開いてすぐは、閉じ方がわかるようにバーを出しておく。 */
 const INTRO_MS = 2500
+
+const SOUND_KEY = 'photo:memory-sound'
+function savedSound(): boolean {
+  try {
+    return localStorage.getItem(SOUND_KEY) !== 'off'
+  } catch {
+    return true
+  }
+}
 
 const day = new Intl.DateTimeFormat('ja-JP', { month: 'long', day: 'numeric' })
 
@@ -26,7 +40,11 @@ export function memoryScreen(memory: Memory, backHref: string, actions: { share:
   let introTimer = 0
   let remaining = SLIDE_MS
   let startedAt = 0
+  let destroyed = false
   let ready = false // いまの写真が出ている
+  let soundOn = savedSound()
+  let sheet: Sheet | null = null
+  let release: (() => void) | null = null
 
   const stage = h('div', { class: 'm-stage' })
   const bar = h('span', { class: 'm-progress-fill' })
@@ -50,7 +68,39 @@ export function memoryScreen(memory: Memory, backHref: string, actions: { share:
       h('span'),
     ),
   )
-  const playBtn = button({ class: 'v-action', onclick: () => (ended ? replay() : setPlaying(!playing)) })
+  const playBtn = button({
+    class: 'v-action',
+    onclick: () => {
+      unlockAudio()
+      if (ended) replay()
+      else setPlaying(!playing)
+    },
+  })
+  const soundBtn = button({
+    class: 'v-action',
+    'aria-label': '音楽',
+    onclick: () => {
+      soundOn = !soundOn
+      try {
+        localStorage.setItem(SOUND_KEY, soundOn ? 'on' : 'off')
+      } catch {
+        /* 次に開いたときは、また鳴る */
+      }
+      unlockAudio()
+      sync()
+    },
+  })
+  const saveBtn = button(
+    {
+      class: 'v-action',
+      'aria-label': '動画を保存',
+      onclick: () => {
+        setPlaying(false)
+        sheet = saveVideoSheet(memory, soundOn)
+      },
+    },
+    icon('save'),
+  )
   const bottom = h(
     'nav',
     { class: 'v-bottom' },
@@ -69,6 +119,8 @@ export function memoryScreen(memory: Memory, backHref: string, actions: { share:
         icon('share'),
       ),
       playBtn,
+      soundBtn,
+      saveBtn,
     ),
   )
   const root = h('div', { class: 'memory', role: 'dialog', 'aria-label': `${memory.year}年のメモリー` }, stage, card, top, bottom)
@@ -82,6 +134,17 @@ export function memoryScreen(memory: Memory, backHref: string, actions: { share:
     playBtn.setAttribute('aria-label', label)
     replaceChildren(playBtn, icon(ended ? 'restore' : playing ? 'pause' : 'play'))
     root.classList.toggle('paused', !playing)
+    soundBtn.setAttribute('aria-pressed', String(soundOn))
+    replaceChildren(soundBtn, icon(soundOn ? 'sound' : 'mute'))
+    music()
+  }
+
+  function music() {
+    if (destroyed) return
+    if (!soundOn) pauseMusic()
+    else if (ended) fadeOutMusic()
+    else if (playing) playMusic()
+    else pauseMusic()
   }
 
   // ── 時間 ──
@@ -106,6 +169,7 @@ export function memoryScreen(memory: Memory, backHref: string, actions: { share:
   function replay() {
     ended = false
     playing = true
+    stopMusic() // 曲も頭から
     root.classList.add('bare')
     void show(0, 1)
     wake()
@@ -183,23 +247,13 @@ export function memoryScreen(memory: Memory, backHref: string, actions: { share:
   }
 
   // ── 画面を消さない ──
-  type Lock = { release: () => Promise<void> }
-  let lock: Lock | null = null
-  let destroyed = false
   function wake() {
-    const nav = navigator as Navigator & { wakeLock?: { request: (t: 'screen') => Promise<Lock> } }
-    void nav.wakeLock?.request('screen').then(
-      (l) => {
-        if (destroyed || !playing) return void l.release().catch(() => {})
-        void lock?.release().catch(() => {})
-        lock = l
-      },
-      () => {},
-    )
+    release?.()
+    release = keepAwake()
   }
   function unlockScreen() {
-    void lock?.release().catch(() => {})
-    lock = null
+    release?.()
+    release = null
   }
 
   // ── 操作 ──
@@ -229,11 +283,13 @@ export function memoryScreen(memory: Memory, backHref: string, actions: { share:
   })
   stage.addEventListener('click', () => {
     if (moved) return void (moved = false)
+    unlockAudio()
     if (ended) root.classList.toggle('bare')
     else setPlaying(!playing)
   })
 
   const onKey = (e: KeyboardEvent) => {
+    if (document.querySelector('dialog[open]')) return
     if (e.key === 'ArrowRight') go(1)
     else if (e.key === 'ArrowLeft') go(-1)
     else if (e.key === 'Escape') location.hash = backHref
@@ -261,6 +317,8 @@ export function memoryScreen(memory: Memory, backHref: string, actions: { share:
       clearTimeout(timer)
       clearTimeout(introTimer)
       unlockScreen()
+      stopMusic()
+      sheet?.close()
       document.removeEventListener('keydown', onKey)
       document.removeEventListener('visibilitychange', onHide)
     },
