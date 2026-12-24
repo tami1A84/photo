@@ -1,7 +1,7 @@
 // シート：写真を追加、新規共有アルバム、人を選ぶ、メンバー、共有アルバムに追加、自分の鍵（pattern.album、flow.share）。
 // 鍵が要る操作は、押した処理の中で最初に prime() を呼ぶ（Safari の決まり。lib/unlock.ts）。
 
-import { append, button, h, replaceChildren } from '../lib/dom'
+import { append, button, h, replaceChildren, saveFile } from '../lib/dom'
 import { displayName, npub, shortNpub } from '../lib/format'
 import { icon } from '../lib/icons'
 import { ACCEPT } from '../lib/image'
@@ -528,12 +528,7 @@ export function accountSheet(onSignOut: () => void) {
     const blob = new Blob([JSON.stringify(info, null, 2)], { type: 'application/json' })
     const file = new File([blob], name, { type: 'application/json' })
     try {
-      if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file] })
-      else {
-        const url = URL.createObjectURL(blob)
-        h('a', { href: url, download: name }).click()
-        setTimeout(() => URL.revokeObjectURL(url), 1000)
-      }
+      await saveFile(file)
     } catch (e) {
       if ((e as { name?: string })?.name !== 'AbortError') errorSheet(`保存${FAIL}`)
     }
