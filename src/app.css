@@ -1154,8 +1154,13 @@ button.row:active {
 }
 
 /* ── 写真を見る画面（pattern.viewer）：地はいつも黒 ─────── */
+/*
+ * 黒は、地の色ではなく、下の画面を真っ黒にするぼかし（backdrop-filter: brightness(0)）で出す。
+ * iPhone の Safari は、画面の上の端に固定された不透明な要素があると、ノッチの左右をその色で塗り、
+ * 閉じたあともスクロールするまで塗ったまま残す。格子の見出しと同じくぼかしにしておけば、
+ * 開いても閉じても、ノッチの左右は透けたまま変わらない（描き直すものがない）。体の地の色も変えない。
+ */
 body[data-screen='viewer'] {
-  background: var(--viewer-bg);
   overflow: hidden;
 }
 .viewer {
@@ -1165,6 +1170,18 @@ body[data-screen='viewer'] {
   background: var(--viewer-bg);
   color: var(--viewer-label);
   view-transition-name: viewer;
+}
+@supports ((-webkit-backdrop-filter: brightness(0)) or (backdrop-filter: brightness(0))) {
+  .viewer {
+    background: transparent;
+    -webkit-backdrop-filter: var(--viewer-filter);
+    backdrop-filter: var(--viewer-filter);
+  }
+  /* 切り替えの動きの絵には、下の画面が写らない。黒を敷いておく */
+  ::view-transition-new(viewer),
+  ::view-transition-old(viewer) {
+    background: var(--viewer-bg);
+  }
 }
 .v-track {
   display: flex;
@@ -1308,7 +1325,6 @@ body[data-screen='viewer'] {
   font: var(--text-label);
 }
 body[data-screen='memory'] {
-  background: var(--viewer-bg);
   overflow: hidden;
 }
 .memory {
@@ -1319,6 +1335,14 @@ body[data-screen='memory'] {
   color: var(--viewer-label);
   overflow: hidden;
   view-transition-name: viewer;
+}
+/* 黒はぼかしで出す（写真を見る画面と同じ理由） */
+@supports ((-webkit-backdrop-filter: brightness(0)) or (backdrop-filter: brightness(0))) {
+  .memory {
+    background: transparent;
+    -webkit-backdrop-filter: var(--viewer-filter);
+    backdrop-filter: var(--viewer-filter);
+  }
 }
 .m-stage {
   position: absolute;
@@ -1332,7 +1356,6 @@ body[data-screen='memory'] {
   position: absolute;
   inset: 0;
   overflow: hidden;
-  background: var(--viewer-bg);
   animation: m-fade var(--dur-crossfade) var(--ease) both;
 }
 .m-frame img {

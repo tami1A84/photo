@@ -35,6 +35,8 @@
 
   /* ── 写真を見る画面は、いつも黒 ───────────── */
   --viewer-bg: #000000;
+  /* 写真を見る画面の黒は、地の色ではなく下を真っ黒にするぼかしで出す（Safari がノッチの左右を塗らない） */
+  --viewer-filter: brightness(0);
   --viewer-label: #FFFFFF;
   --viewer-label-secondary: #ABABAF;
   --viewer-glass: rgba(40, 40, 40, 0.6);
