@@ -3,8 +3,10 @@
 
 import type { Event, EventTemplate } from 'nostr-tools'
 import { nip19 } from 'nostr-tools'
+import { verifyEvent } from 'nostr-tools/pure'
 import { queryProfile } from 'nostr-tools/nip05'
-import { sign as signNow } from './keys'
+import { BLOCKS_KIND, BlockBook } from './blocks'
+import { openOwn, sign as signNow } from './keys'
 import { db, dropDb, openDb } from './db'
 import { forgetPictures } from './pictures'
 import { forgetSnapshot, loadSnapshot, saveSnapshot } from './snapshot'
@@ -186,6 +188,14 @@ async function sign(template: EventTemplate): Promise<Event> {
   return ev
 }
 
+// ── ブロックした人（@twig のアプリで共通の一覧。読むだけ） ──────────
+// 開くのは work() の中で、ほかの記録と同じ Face ID で済ませる
+const blocks = new BlockBook('photo', (payload) => openOwn(payload), emit, false)
+export const isBlocked = (pubkey: string) => blocks.has(pubkey)
+/** 一覧のために鍵を求めた回数。閉じられたら、一覧が変わるか、次に開くまで求めない */
+let blockAsks = 0
+const wantsBlocks = () => blocks.locked && blockAsks < 2
+
 /** 他の人の関係リスト（読みに行く先、送り先）。 */
 const peopleRelays = new Map<string, Relays>()
 
@@ -274,17 +284,22 @@ async function work() {
   if (working || state.locked) return
   working = true
   try {
-    while (jobs.length) {
+    while (jobs.length || wantsBlocks()) {
+      const forBlocks = wantsBlocks()
       const job = jobs[0]!
       try {
-        if (job.kind === 'self') {
+        if (forBlocks) {
+          blockAsks++
+          await ensureKey()
+          await blocks.open()
+        } else if (job.kind === 'self') {
           const plain = isDeleted(job.e) ? '' : await selfDecrypt(job.e.content)
           apply(job.e, job.r, plain)
         } else {
           await openInvite(job.e)
         }
       } catch (e) {
-        if (isUserCancel(e)) {
+        if (isUserCancel(e) && !(forBlocks && !wantsBlocks())) {
           // 触れたときにやり直す（Safari は、押した処理の中でしか Face ID を出さない）
           state.locked = true
           emit()
@@ -297,7 +312,7 @@ async function work() {
         }
         /* 開けないものは表示しない */
       }
-      jobs.shift()
+      if (!forBlocks) jobs.shift()
     }
   } finally {
     working = false
@@ -372,6 +387,8 @@ function restoreMine(pk: string) {
 
 export async function start(pk: string) {
   state.me = pk
+  blockAsks = 0
+  blocks.start(pk)
   restoreMine(pk)
   loadDeclined(pk)
   try {
@@ -473,11 +490,16 @@ export async function load() {
   emit()
   void loadPosted(me).catch(() => {})
 
-  const [mine, wraps] = await Promise.all([
+  const [mine, wraps, blocked] = await Promise.all([
     queryAll(readRelays(), { kinds: [KIND_APP], authors: [me] }),
     query(uniq([...state.relays.inbox, ...readRelays()]), { kinds: [KIND_WRAP], '#p': [me], '#k': [String(KIND_APP)], limit: 200 }, 5000),
+    query(readRelays(), { kinds: [BLOCKS_KIND], authors: [me] }, 5000),
   ])
   if (state.me !== me) return
+  const { sealed } = blocks.list
+  blocks.take(blocked.filter((e) => verifyEvent(e)))
+  if (blocks.list.sealed !== sealed) blockAsks = 0
+  void work()
   absorb(mine.filter((e) => e.pubkey === me))
   for (const w of wraps) enqueue({ kind: 'invite', e: w })
   state.loaded = true
@@ -553,6 +575,7 @@ export async function signOutAndForget(pk: string) {
   clearImageCache()
   await dropDb(pk)
   forgetSnapshot(SNAPSHOT(pk))
+  blocks.forget(pk)
   await forgetPictures()
   contactsAt = 0
   try {
@@ -627,11 +650,11 @@ export function albumName(a: Album): string {
   return a.def?.name || state.invites.get(a.pk)?.name || ''
 }
 
-/** アルバムの写真：メンバーが書いたもので、持ち主が隠していないもの。 */
+/** アルバムの写真：メンバーが書いたもので、持ち主が隠していないもの。ブロックした人の写真は出さない。 */
 export function albumItems(a: Album): SharedItem[] {
   const members = new Set(membersOf(a))
   const hidden = new Set(a.def?.hidden ?? [])
-  return [...a.items.values()].filter((i) => members.has(i.author) && !hidden.has(i.coord)).sort(byAdded)
+  return [...a.items.values()].filter((i) => members.has(i.author) && !hidden.has(i.coord) && !isBlocked(i.author)).sort(byAdded)
 }
 
 export function pendingFor(target: string): Pending[] {
@@ -1182,6 +1205,11 @@ export function mayLoadPicture(pubkey: string): boolean {
   return pubkey === state.me || state.contacts.includes(pubkey)
 }
 
+/** 参加の知らせ。ブロックした人からのものは出さない（解除すれば、また出る）。 */
+export function shownInvites(): Invite[] {
+  return [...state.invites.values()].filter((i) => !isBlocked(i.owner)).sort((a, b) => b.at - a.at)
+}
+
 export function invitesCount(): number {
-  return state.invites.size
+  return shownInvites().length
 }
