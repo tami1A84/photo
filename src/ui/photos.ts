@@ -84,8 +84,16 @@ export function photosScreen(scope: Scope) {
     else pickFiles('lib')
   }
 
+  // 見出しと下のタブは、中身が変わらなければ作り直さない。ぼかし（backdrop-filter）の層を作り直すと、
+  // Safari では1コマぼかしのない絵が出て、ちらつく（スワイプで戻ったときに目立つ）。
+  let headerSig = ''
+  let bottomSig = ''
+
   function renderHeader() {
     const list = items()
+    const sig = JSON.stringify([titleOf(scope), list.length, selecting, album?.pk ?? null])
+    if (sig === headerSig) return
+    headerSig = sig
     const right: (HTMLElement | null)[] = []
     if (album) right.push(glassButton('メンバー', () => openMembers(album), 'people'))
     if (list.length)
@@ -117,9 +125,12 @@ export function photosScreen(scope: Scope) {
 
   function renderBottom() {
     if (!selecting) {
+      if (bottomSig === 'tabs') return
+      bottomSig = 'tabs'
       bottomSlot.replaceChildren(scope === 'trash' ? h('span') : tabbar(scope === 'lib' ? 'lib' : 'collections', add))
       return
     }
+    bottomSig = ''
     const n = g.selected().size
     if (scope === 'trash')
       bottomSlot.replaceChildren(

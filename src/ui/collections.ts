@@ -5,7 +5,7 @@ import { button, h, replaceChildren } from '../lib/dom'
 import { icon } from '../lib/icons'
 import { memoriesOf, type Memory } from '../lib/memories'
 import { unlockAudio } from '../lib/soundtrack'
-import { albumName, favoriteItems, fullUrl, libraryView, state, thumbUrl, trashedItems, visibleAlbums, type LibItem } from '../lib/store'
+import { albumItems, albumName, favoriteItems, fullUrl, libraryView, state, thumbUrl, trashedItems, visibleAlbums, type LibItem } from '../lib/store'
 import { glassButton, largeHeader, tabbar } from './bars'
 import { avatar } from './common'
 import { accountSheet, cover, inviteRow, newAlbumSheet, pickFiles } from './sheets'
@@ -73,6 +73,8 @@ function memoryCard(m: Memory) {
 
 export function collectionsScreen(onSignOut: () => void) {
   const root = h('main', { class: 'collections' })
+  // 見せるものが変わらなければ作り直さない（ぼかしの層や写真を作り直すと、戻ったときにちらつく）
+  let sig = ''
 
   function update() {
     const me = state.me!
@@ -81,6 +83,19 @@ export function collectionsScreen(onSignOut: () => void) {
     const albums = visibleAlbums()
     const memories = memoriesOf(libraryView())
     const invites = [...state.invites.values()].sort((a, b) => b.at - a.at)
+    const next = JSON.stringify([
+      me,
+      state.profile?.picture ?? null,
+      state.profile?.name ?? null,
+      state.profile?.display_name ?? null,
+      favs.at(-1)?.id ?? null,
+      trashed.at(-1)?.id ?? null,
+      albums.map((a) => [a.pk, albumName(a), albumItems(a).at(-1)?.id ?? null]),
+      memories.map((m) => [m.year, m.items.length, m.cover.id]),
+      invites.map((i) => [i.album, i.at, i.name, state.names.get(i.owner)?.name ?? null, state.names.get(i.owner)?.picture ?? null]),
+    ])
+    if (next === sig) return
+    sig = next
 
     const shelf = (...tiles: HTMLElement[]) => h('div', { class: 'shelf' }, ...tiles)
     const albumTiles = albums.map((a) =>
