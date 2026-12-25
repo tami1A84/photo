@@ -22,6 +22,7 @@ import {
   leaveAlbum,
   libraryItems,
   loadContactNames,
+  isBlocked,
   membersOf,
   prime,
   removeMember,
@@ -351,7 +352,7 @@ export function peoplePicker(initial: string[], onDone: (people: string[]) => vo
       ),
     )
     const q = field.value.trim().toLowerCase()
-    const contacts = state.contacts.filter((pk) => pk !== state.me)
+    const contacts = state.contacts.filter((pk) => pk !== state.me && !isBlocked(pk))
     const match = (pk: string) => {
       if (!q) return true
       const p = state.names.get(pk)
@@ -398,7 +399,8 @@ export function openMembers(a: Album) {
   const owner = a.owner === me
   const s = openSheet({ title: albumName(a) || '共有アルバム', class: 'grouped' })
   const list = h('div', { class: 'group' })
-  for (const pk of membersOf(a)) {
+  // 持ち主には、外せるように全員を出す
+  for (const pk of membersOf(a).filter((p) => owner || !isBlocked(p))) {
     const removable = owner && pk !== me
     list.append(
       h(

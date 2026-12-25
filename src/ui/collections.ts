@@ -5,7 +5,7 @@ import { button, h, replaceChildren } from '../lib/dom'
 import { icon } from '../lib/icons'
 import { memoriesOf, type Memory } from '../lib/memories'
 import { unlockAudio } from '../lib/soundtrack'
-import { albumItems, albumName, favoriteItems, fullUrl, libraryView, state, thumbUrl, trashedItems, visibleAlbums, type LibItem } from '../lib/store'
+import { albumItems, albumName, favoriteItems, fullUrl, libraryView, shownInvites, state, thumbUrl, trashedItems, visibleAlbums, type LibItem } from '../lib/store'
 import { glassButton, largeHeader, tabbar } from './bars'
 import { avatar } from './common'
 import { accountSheet, cover, inviteRow, newAlbumSheet, pickFiles } from './sheets'
@@ -82,7 +82,7 @@ export function collectionsScreen(onSignOut: () => void) {
     const trashed = trashedItems()
     const albums = visibleAlbums()
     const memories = memoriesOf(libraryView())
-    const invites = [...state.invites.values()].sort((a, b) => b.at - a.at)
+    const invites = shownInvites()
     const next = JSON.stringify([
       me,
       state.profile?.picture ?? null,
