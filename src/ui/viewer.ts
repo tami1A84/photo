@@ -70,7 +70,7 @@ export function viewerScreen(scope: string, items: Item[], startId: string, back
       fav.classList.toggle('on', on)
       fav.setAttribute('aria-pressed', String(on))
     }
-    history.replaceState(null, '', `#/v/${scope}/${item.id}`)
+    history.replaceState(history.state, '', `#/v/${scope}/${item.id}`)
     for (const k of [index - 1, index, index + 1]) load(k)
   }
 
