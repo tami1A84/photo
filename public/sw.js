@@ -3,6 +3,23 @@
 const CACHE = 'photo-shell-v5'
 const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/art-512.png', '/icons/apple-touch-icon.png']
 
+// ── 人の写真（共通部品 pictures） ──
+// ページが PICTURES に入れた写真は、ネットワークより先に出す。入っていなければ普通に取りに行く。
+// activate で古いキャッシュを消すときは、PICTURES を残す。
+const PICTURES = 'twig-pictures-v1';
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  if (request.method !== 'GET' || request.destination !== 'image') return;
+  if (new URL(request.url).origin === self.location.origin) return;
+  event.respondWith(
+    caches
+      .open(PICTURES)
+      .then((cache) => cache.match(request.url, { ignoreVary: true }))
+      .catch(() => undefined)
+      .then((hit) => hit || fetch(request)),
+  );
+});
+
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()))
 })
@@ -11,7 +28,7 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== PICTURES).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   )
 })
