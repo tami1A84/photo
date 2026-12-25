@@ -164,17 +164,24 @@ export function photosScreen(scope: Scope) {
   }
 
   let first = true
+  let toEnd = 0
   function update() {
     g.update(items(), target ? pendingFor(target) : [])
     renderHeader()
     if (!selecting) renderBottom()
     if (first && scope !== 'trash') {
       first = false
-      requestAnimationFrame(() => g.scrollToEnd())
+      toEnd = requestAnimationFrame(() => g.scrollToEnd())
     }
   }
   update()
-  return { el: root, update, restoreScroll: (y: number) => (first = false, window.scrollTo(0, y)) }
+  return { el: root, update, restoreScroll(y: number) {
+      // 下の端へ動かす予約を取り消してから、前の位置へ（取り消さないと、戻った直後に下の端へ飛ぶ）
+      first = false
+      cancelAnimationFrame(toEnd)
+      window.scrollTo(0, y)
+    },
+  }
 }
 
 /** 完全に削除（最近削除した項目から）。 */

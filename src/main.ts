@@ -99,7 +99,7 @@ function viewer(scope: string, id: string): Screen {
         if (!next.length) return void (location.hash = back)
         const idx = Math.min(items.findIndex((i) => i.id === cur?.id), next.length - 1)
         const n = next[Math.max(0, idx)]!
-        history.replaceState(null, '', `#/v/${scope}/${n.id}`)
+        history.replaceState(history.state, '', `#/v/${scope}/${n.id}`)
         render(true)
         return
       }
@@ -112,6 +112,25 @@ function viewer(scope: string, id: string): Screen {
   }
 }
 
+/**
+ * 写真を見る画面とメモリーは、元の画面（格子）の上に重ねる。元の画面は壊さずに残し、戻るときはそのまま見せる
+ * （作り直すと格子の写真を読み直し、位置も動いて、ちらつく）。
+ */
+let base: { screen: Screen; key: string; y: number } | null = null
+
+function setUnder(el: HTMLElement, under: boolean) {
+  el.inert = under
+  if (under) el.setAttribute('aria-hidden', 'true')
+  else el.removeAttribute('aria-hidden')
+}
+
+function dropBase() {
+  if (!base) return
+  base.screen.destroy?.()
+  base.screen.el.remove()
+  base = null
+}
+
 function render(force = false) {
   if (!state.me) return
   const r = route()
@@ -121,34 +140,63 @@ function render(force = false) {
     lockPill()
     return
   }
+  const full = r.name === 'viewer' || r.name === 'memory'
+  // 重ねた画面を閉じて、下に残した画面へ戻る
+  if (!full && base && base.key === key && screen && isFull(screenKey)) {
+    screen.destroy?.()
+    screen.el.remove()
+    screen = base.screen
+    screenKey = base.key
+    const y = base.y
+    base = null
+    setUnder(screen.el, false)
+    document.body.dataset.screen = r.name
+    screen.update?.()
+    window.scrollTo(0, y)
+    lockPill()
+    return
+  }
   if (screen && !isFull(screenKey)) scrolls.set(screenKey, window.scrollY)
-  screen?.destroy?.()
+  if (full && screen && !isFull(screenKey)) {
+    // 元の画面を下に残す
+    dropBase()
+    base = { screen, key: screenKey, y: window.scrollY }
+    setUnder(screen.el, true)
+  } else {
+    screen?.destroy?.()
+    if (screen && full) screen.el.remove()
+    if (!full) dropBase()
+  }
+  screen = null
   screenKey = key
   document.body.dataset.screen = r.name
+  let next: Screen
   if (r.name === 'viewer') {
     if (!findItem(r.scope, r.id)) {
       location.hash = backOf(r.scope)
       return
     }
-    screen = viewer(r.scope, r.id)
+    next = viewer(r.scope, r.id)
   } else if (r.name === 'memory') {
     const memory = memoriesOf(libraryView()).find((m) => m.year === r.year)
     if (!memory) {
       location.hash = '#/c'
       return
     }
-    screen = memoryScreen(memory, '#/c', { share: (i) => void shareItems([i]) })
-  } else if (r.name === 'collections') screen = collectionsScreen(onSignOut)
+    next = memoryScreen(memory, '#/c', { share: (i) => void shareItems([i]) })
+  } else if (r.name === 'collections') next = collectionsScreen(onSignOut)
   else {
     if (r.scope.length === 64 && !state.albums.has(r.scope)) {
       location.hash = '#/c'
       return
     }
-    screen = photosScreen(r.scope)
+    next = photosScreen(r.scope)
   }
-  replaceChildren(app, screen.el)
+  screen = next
+  if (base) app.append(next.el)
+  else replaceChildren(app, next.el)
   const y = scrolls.get(key)
-  if (y !== undefined && screen.restoreScroll) screen.restoreScroll(y)
+  if (!full && y !== undefined && next.restoreScroll) next.restoreScroll(y)
   else if (r.name === 'collections') window.scrollTo(0, y ?? 0)
   lockPill()
 }
@@ -172,6 +220,7 @@ async function onSignOut() {
   confirmAction(null, 'サインアウト', () => {
     const me = state.me
     signOut()
+    dropBase()
     screen = null
     screenKey = ''
     void (me ? signOutAndForget(me) : Promise.resolve()).then(() => {
@@ -183,17 +232,30 @@ async function onSignOut() {
 
 function begin(pubkey: string) {
   void start(pubkey).then(() => {
+    dropBase()
     screenKey = ''
     render(true)
+    stamp()
     void load()
   })
 }
 
+/**
+ * 履歴の項目に印を付ける。印のある項目に hashchange で来たら、戻る・進む（Safari の端からのスワイプを含む）。
+ * そのときは画面の切り替えの動きを付けない：Safari が自分の動きを見せたあとに重ねると、ちらつく。
+ */
+let seq = 0
+function stamp() {
+  if (typeof history.state?.photo !== 'number') history.replaceState({ ...(history.state ?? {}), photo: ++seq }, '')
+}
+const isTraverse = () => typeof history.state?.photo === 'number'
+
 window.addEventListener('hashchange', () => {
   const r = route()
   const full = r.name === 'viewer' || r.name === 'memory'
-  if (full !== isFull(screenKey)) transition(() => render())
+  if (full !== isFull(screenKey) && !isTraverse()) transition(() => render())
   else render()
+  stamp()
 })
 
 subscribe(() => {
