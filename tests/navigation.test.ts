@@ -46,6 +46,8 @@ describe('写真を見たあと、格子へ戻る', () => {
     const app = document.getElementById('app')!
     const grid = app.querySelector('main.photos')!
     expect(grid).not.toBeNull()
+    const header = grid.querySelector('.large-header')!
+    const tabs = grid.querySelector('.tabbar')!
 
     // 写真を開く（新しい項目）：動きを付ける。格子は下に残る
     // 新しい項目（ブラウザでは、ハッシュへ進むと state は空）
@@ -64,5 +66,8 @@ describe('写真を見たあと、格子へ戻る', () => {
     expect(app.querySelector('.viewer')).toBeNull()
     expect(app.querySelector('main.photos')).toBe(grid)
     expect(grid.hasAttribute('aria-hidden')).toBe(false)
+    // 見出しとタブも作り直さない（ぼかしの層を作り直すと、Safari でちらつく）
+    expect(grid.querySelector('.large-header')).toBe(header)
+    expect(grid.querySelector('.tabbar')).toBe(tabs)
   })
 })

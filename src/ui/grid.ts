@@ -126,7 +126,9 @@ export function grid(opts: GridOptions): Grid {
         picked.delete(k)
       }
     for (const p of pending) nodes.push(pendingCell(p))
-    el.replaceChildren(...nodes)
+    // 並びが同じなら入れ直さない（入れ直すと、写真を描き直してちらつくことがある）
+    const same = nodes.length === el.children.length && nodes.every((n, i) => el.children[i] === n)
+    if (!same) el.replaceChildren(...nodes)
   }
 
   // つまんで列の数を変える（Safari の gesturestart / gesturechange）
