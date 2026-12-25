@@ -131,6 +131,31 @@ function dropBase() {
   base = null
 }
 
+/**
+ * 重ねた画面（地が黒い、画面いっぱいの固定の要素）を外したあと、iPhone の Safari は
+ * ノッチの左右（ステータスバーの下）の色と、見出しのぼかし（backdrop-filter）を古いまま残す。スクロールすると直る。
+ * 1px だけ動かして戻し、ぼかしの層の不透明度を一瞬だけ変えて、描き直させる（見た目は変わらない）。
+ * スワイプの動きが終わるのを待って、もう一度。
+ */
+function repaintTop() {
+  const nudge = () => {
+    if (isFull(screenKey)) return
+    const y = window.scrollY
+    const max = document.documentElement.scrollHeight - window.innerHeight
+    if (max > 0) {
+      window.scrollTo(0, y < max ? y + 1 : y - 1)
+      requestAnimationFrame(() => window.scrollTo(0, y))
+    }
+    const veils = [...app.querySelectorAll<HTMLElement>('.veil, .tabbar')]
+    for (const v of veils) v.style.opacity = '0.999'
+    requestAnimationFrame(() => {
+      for (const v of veils) v.style.removeProperty('opacity')
+    })
+  }
+  requestAnimationFrame(nudge)
+  setTimeout(nudge, 450)
+}
+
 function render(force = false) {
   if (!state.me) return
   const r = route()
@@ -153,6 +178,7 @@ function render(force = false) {
     document.body.dataset.screen = r.name
     screen.update?.()
     window.scrollTo(0, y)
+    repaintTop()
     lockPill()
     return
   }
