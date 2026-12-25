@@ -6,6 +6,8 @@ import { nip19 } from 'nostr-tools'
 import { queryProfile } from 'nostr-tools/nip05'
 import { sign as signNow } from './keys'
 import { db, dropDb, openDb } from './db'
+import { forgetPictures } from './pictures'
+import { forgetSnapshot, loadSnapshot, saveSnapshot } from './snapshot'
 import { AGGREGATORS, FALLBACK, publish, query, queryAll } from './relays'
 import { contactsOf, inboxOf, newestOf, profileOf, relayList, type Profile } from './nostr'
 import { ensureKey, isWarm, markWarm, selfDecrypt, selfEncrypt, onNextTouch, unlock } from './unlock'
@@ -349,8 +351,28 @@ function absorb(events: Event[], from?: Album) {
 
 // ── 始める・読む ─────────────────────────
 
+// プロフィール・連絡先・名前は、前回の内容をすぐ出して、裏で読み直す（共通部品 snapshot）。表示を速くするためだけ。
+const SNAPSHOT = (pk: string) => `photo:people:${pk}`
+let contactsAt = 0
+
+function saveMine() {
+  if (!state.me) return
+  const { profile, contacts } = state
+  saveSnapshot(SNAPSHOT(state.me), { profile, follows: contacts, followsAt: contactsAt, read: [], write: [], names: [...state.names] })
+}
+
+function restoreMine(pk: string) {
+  const s = loadSnapshot(SNAPSHOT(pk))
+  state.profile = s.profile
+  state.contacts = s.follows
+  contactsAt = s.followsAt
+  state.names.clear()
+  for (const [k, p] of s.names) state.names.set(k, p)
+}
+
 export async function start(pk: string) {
   state.me = pk
+  restoreMine(pk)
   loadDeclined(pk)
   try {
     await openDb(pk)
@@ -433,8 +455,14 @@ export async function load() {
   lastLoad = Date.now()
   const meta = await query(AGGREGATORS, { kinds: [0, 3, 10002, 10050, SERVER_LIST_KIND], authors: [me] }, 4000)
   if (state.me !== me) return
-  state.profile = profileOf(newestOf(meta, me, 0))
-  state.contacts = contactsOf(newestOf(meta, me, 3))
+  // 読めなかったものや、保存より古い版しか返らなかったものは、前回の内容を残す
+  state.profile = profileOf(newestOf(meta, me, 0)) ?? state.profile
+  const follows = newestOf(meta, me, 3)
+  if (follows && follows.created_at >= contactsAt) {
+    state.contacts = contactsOf(follows)
+    contactsAt = follows.created_at
+  }
+  saveMine()
   const rl = relayList(newestOf(meta, me, 10002))
   state.relays = { ...rl, inbox: inboxOf(newestOf(meta, me, 10050)) }
   peopleRelays.set(me, state.relays)
@@ -472,6 +500,7 @@ async function relaysOf(pks: string[]): Promise<void> {
     const p = profileOf(newestOf(got, pk, 0))
     if (p) state.names.set(pk, p)
   }
+  saveMine()
   emit()
 }
 
@@ -507,9 +536,8 @@ async function loadAlbum(a: Album) {
 }
 
 export async function loadNames(pks: string[]) {
-  const missing = uniq(pks).filter((p) => !state.names.has(p) && p !== state.me)
-  if (!missing.length) return
-  await relaysOf(missing)
+  // 保存から出した名前も読み直す（relaysOf は、この起動で読んだ人を飛ばす）
+  await relaysOf(uniq(pks).filter((p) => p !== state.me))
 }
 
 async function requestPersist() {
@@ -524,6 +552,9 @@ export async function signOutAndForget(pk: string) {
   for (const p of state.pending) if (p.thumbUrl) URL.revokeObjectURL(p.thumbUrl)
   clearImageCache()
   await dropDb(pk)
+  forgetSnapshot(SNAPSHOT(pk))
+  await forgetPictures()
+  contactsAt = 0
   try {
     localStorage.removeItem(declinedKey(pk))
   } catch {

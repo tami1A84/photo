@@ -4,6 +4,7 @@
 import { button, h, replaceChildren } from '../lib/dom'
 import { icon } from '../lib/icons'
 import { displayName, initial } from '../lib/format'
+import { dropPicture, keepPicture } from '../lib/pictures'
 import { mayLoadPicture, state } from '../lib/store'
 
 export interface Sheet {
@@ -88,14 +89,24 @@ export function avatar(pubkey: string): HTMLElement {
   const el = h('span', { class: 'avatar', 'aria-hidden': 'true' })
   const fallback = () => replaceChildren(el, initial(displayName(pubkey, p)).toUpperCase())
   if (p?.picture && mayLoadPicture(pubkey)) {
+    const url = p.picture
     const img = h('img', {
-      src: p.picture,
+      src: url,
       alt: '',
       loading: pubkey === state.me ? 'eager' : 'lazy',
       decoding: 'async',
       referrerpolicy: 'no-referrer',
     })
-    img.addEventListener('error', fallback, { once: true })
+    // 表示できた写真（自分と連絡先の人だけ）は端末に残し、次はすぐ出す
+    img.addEventListener('load', () => void keepPicture(url), { once: true })
+    img.addEventListener(
+      'error',
+      () => {
+        void dropPicture(url)
+        fallback()
+      },
+      { once: true },
+    )
     replaceChildren(el, img)
   } else fallback()
   return el
