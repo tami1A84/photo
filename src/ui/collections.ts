@@ -5,7 +5,7 @@ import { button, h, replaceChildren } from '../lib/dom'
 import { icon } from '../lib/icons'
 import { memoriesOf, type Memory } from '../lib/memories'
 import { unlockAudio } from '../lib/soundtrack'
-import { albumItems, albumName, favoriteItems, fullUrl, libraryView, shownInvites, state, thumbUrl, trashedItems, visibleAlbums, type LibItem } from '../lib/store'
+import { albumItems, albumName, favoriteItems, fullUrl, libraryView, shownInvites, state, thumbUrl, trashedItems, visibleAlbums, type Item } from '../lib/store'
 import { glassButton, largeHeader, tabbar } from './bars'
 import { avatar } from './common'
 import { accountSheet, cover, inviteRow, newAlbumSheet, pickFiles } from './sheets'
@@ -45,7 +45,7 @@ function section(key: string, title: string, href: string | null, content: HTMLE
 }
 
 /** 写真を表紙にしたタイル。名前は写真の上の左下。 */
-function photoTile(href: string, label: string, item: LibItem | undefined, iconName: string) {
+function photoTile(href: string, label: string, item: Item | undefined, iconName: string) {
   const el = h(
     'a',
     { class: `tile${item ? '' : ' empty'}`, href },
@@ -90,16 +90,16 @@ export function collectionsScreen(onSignOut: () => void) {
       state.profile?.display_name ?? null,
       favs.at(-1)?.id ?? null,
       trashed.at(-1)?.id ?? null,
-      albums.map((a) => [a.pk, albumName(a), albumItems(a).at(-1)?.id ?? null]),
+      albums.map((a) => [a.id, albumName(a), albumItems(a).at(-1)?.id ?? null]),
       memories.map((m) => [m.year, m.items.length, m.cover.id]),
-      invites.map((i) => [i.album, i.at, i.name, state.names.get(i.owner)?.name ?? null, state.names.get(i.owner)?.picture ?? null]),
+      invites.map((i) => [i.id, i.at, i.name, state.names.get(i.owner)?.name ?? null, state.names.get(i.owner)?.picture ?? null]),
     ])
     if (next === sig) return
     sig = next
 
     const shelf = (...tiles: HTMLElement[]) => h('div', { class: 'shelf' }, ...tiles)
     const albumTiles = albums.map((a) =>
-      h('a', { class: 'tile album', href: `#/a/${a.pk}` }, cover(a), h('span', { class: 'tile-label' }, albumName(a))),
+      h('a', { class: 'tile album', href: `#/a/${a.id}` }, cover(a), h('span', { class: 'tile-label' }, albumName(a))),
     )
     const newTile = button(
       { class: 'tile new', 'aria-label': '新規共有アルバム', onclick: () => newAlbumSheet() },

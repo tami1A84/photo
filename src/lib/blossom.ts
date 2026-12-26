@@ -1,4 +1,4 @@
-// 写真のサーバー（Blossom：BUD-01・02・03）。置くのは暗号化したバイト列だけ（flow.upload）。
+// 写真のサーバー（Blossom：BUD-01・02・03）。送るのは、描き直した写真（公開、flow.upload）。前の暗号化した写真は、取りに行くだけ。
 // 送り先は、ご自身のサーバー一覧（kind:10063）の並び。なければ規定のサーバー（「ポスト」と同じ、オーナーの指定）。
 // 認証は kind:24242（t は upload か delete、x は SHA-256、expiration）。
 
@@ -65,6 +65,17 @@ export function authorization(signed: Event): string {
   return `Nostr ${btoa(JSON.stringify(signed))}`
 }
 
+/** 公開した写真の URL（BUD-01：`/<sha256>` に、種類の拡張子を付けてもよい）。 */
+export const blobUrl = (server: string, x: string, type: string) => `${server}/${x}.${type === 'image/png' ? 'png' : 'jpg'}`
+
+/** 送るファイルと、その認証。 */
+export interface Outgoing {
+  bytes: Uint8Array
+  x: string
+  type: string
+  auth: string
+}
+
 async function request(url: string, init: RequestInit): Promise<Response> {
   try {
     return await fetch(url, { ...init, referrerPolicy: 'no-referrer', credentials: 'omit', cache: 'no-store' })
@@ -74,11 +85,11 @@ async function request(url: string, init: RequestInit): Promise<Response> {
 }
 
 /** 1つのサーバーに送る（PUT /upload）。返事の sha256 が送ったものと合えば成功。 */
-export async function putBlob(server: string, bytes: Uint8Array, x: string, auth: string): Promise<void> {
+async function putBlob(server: string, { bytes, x, type, auth }: Outgoing): Promise<void> {
   const res = await request(`${server}/upload`, {
     method: 'PUT',
     // 見出しは Authorization と Content-Type だけ（「ポスト」と同じ。ほかの見出しは CORS で断るサーバーがある）
-    headers: { Authorization: auth, 'Content-Type': 'application/octet-stream' },
+    headers: { Authorization: auth, 'Content-Type': type },
     body: bytes as BodyInit,
   })
   if (!res.ok) throw new UploadError(REASON[res.status] ?? 'failed')
@@ -91,12 +102,12 @@ export async function putBlob(server: string, bytes: Uint8Array, x: string, auth
   if (body?.sha256 !== x) throw new UploadError('failed')
 }
 
-/** 並びの先頭から送り、受け付けたサーバーを返す。どこも受け付けなければ最後の理由。 */
-export async function upload(servers: string[], bytes: Uint8Array, x: string, auth: string): Promise<string> {
+/** 並びの先頭から送り、すべてを受け付けたサーバーを返す。どこも受け付けなければ最後の理由。 */
+export async function upload(servers: string[], files: Outgoing[]): Promise<string> {
   let last = new UploadError('failed')
   for (const s of servers) {
     try {
-      await putBlob(s, bytes, x, auth)
+      for (const f of files) await putBlob(s, f)
       return s
     } catch (e) {
       last = e instanceof UploadError ? e : new UploadError('failed')
@@ -140,7 +151,7 @@ const TEXT: Record<UploadCode, string> = {
   refused: '写真のサーバーが、この写真を受け付けませんでした。',
   size: '写真が大きすぎて、追加できませんでした。',
   busy: '写真のサーバーが混み合っています。少し待ってから、もう一度お試しください。',
-  type: '写真のサーバーが、暗号化した写真を受け付けませんでした。',
+  type: '写真のサーバーが、この形式の写真を受け付けませんでした。',
   network: '写真を送れませんでした。電波を確かめて、もう一度お試しください。',
   failed: '写真を追加できませんでした。もう一度お試しください。',
 }

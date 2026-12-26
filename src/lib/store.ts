@@ -11,13 +11,14 @@ import { db, dropDb, openDb } from './db'
 import { forgetPictures } from './pictures'
 import { forgetSnapshot, loadSnapshot, saveSnapshot } from './snapshot'
 import { AGGREGATORS, FALLBACK, publish, query, queryAll } from './relays'
-import { contactsOf, inboxOf, newestOf, profileOf, relayList, type Profile } from './nostr'
+import { contactsOf, isValid, newestOf, profileOf, relayList, type Profile } from './nostr'
 import { ensureKey, isWarm, markWarm, selfDecrypt, selfEncrypt, onNextTouch, unlock } from './unlock'
-import { open, seal, randomId, type Sealed } from './crypto'
-import { prepare, type Prepared } from './image'
+import { open, randomId, sha256Hex } from './crypto'
+import { prepare, type Picture } from './image'
 import {
   authTemplate,
   authorization,
+  blobUrl,
   deleteBlob,
   fetchBlob,
   serversOf,
@@ -45,23 +46,31 @@ import {
   type Photo,
   type RecordType,
 } from './records'
+import { albumKeys, isUserCancel, openForAlbum, type AlbumKeys } from './album'
 import {
-  albumKeys,
-  isUserCancel,
-  newAlbum,
-  openForAlbum,
-  sealForAlbum,
-  unwrapInvite,
-  wrapInvite,
-  KIND_WRAP,
-  type AlbumKeys,
-  type Invite,
-} from './album'
-import { keys } from './keys'
+  albumRemovalTemplate,
+  albumTemplate,
+  favoriteTemplate,
+  FILE_META,
+  INVITATION_KINDS,
+  isInvitationAlbum,
+  isJoin,
+  joinTemplate,
+  parseAlbum,
+  photoTemplate,
+  PICTURE_SET,
+  REACTION,
+  removalTemplate,
+  RSVP,
+  shelfOf,
+  splitCoord,
+  type PhotoFile,
+} from './albums'
 import { deletedNotes, parsePosted, photosOfPost, KIND_DELETE, KIND_NOTE, KIND_PICTURE, type PostedPhoto } from './posted'
 
 // ── 形 ─────────────────────────────
 
+/** 前の、暗号化したライブラリの写真（2026-12-26 より前に足したもの）。 */
 export interface LibItem {
   scope: 'lib'
   id: string
@@ -71,16 +80,28 @@ export interface LibItem {
   at: number
 }
 
-export interface SharedItem {
-  scope: string // アルバムの公開鍵
+/** ライブラリの写真（公開）。 */
+export interface FileItem {
+  scope: 'file'
   id: string
+  /** 写真の記録（kind:1063）の id */
   coord: string
   author: string
   photo: Photo
   at: number
 }
 
-/** Nostr に投稿した写真。ライブラリに並べるだけ（お気に入り・削除・アルバムには入れない）。 */
+export interface SharedItem {
+  scope: string // アルバムの id
+  id: string
+  /** 写真の記録の id（前の暗号化したアルバムでは、記録の座標） */
+  coord: string
+  author: string
+  photo: Photo
+  at: number
+}
+
+/** Nostr に投稿した写真。ライブラリに並べて、アルバムに入れられる（お気に入り・削除はしない）。 */
 export interface PostedItem {
   scope: 'posted'
   id: string
@@ -91,41 +112,58 @@ export interface PostedItem {
   at: number
 }
 
-export type Item = LibItem | SharedItem | PostedItem
+export type Item = LibItem | FileItem | SharedItem | PostedItem
 
 export const isPosted = (i: Item): i is PostedItem => i.scope === 'posted'
+export const isFile = (i: Item): i is FileItem => i.scope === 'file'
 
 export interface Album {
-  pk: string
-  keys: AlbumKeys
+  /** 画面の URL に使う名前（前の暗号化したアルバムは、アルバムの公開鍵） */
+  id: string
+  /** 公開のアルバムの座標。なければ、前の暗号化したアルバム（見る・外す・退出だけ） */
+  coord?: string
+  /** 前の暗号化したアルバムを開く鍵 */
+  keys?: AlbumKeys
   owner: string
   def: AlbumDef | null
+  /** 招待状のアルバム：招いていなくても、出欠を答えて写真を足せる人 */
+  guests: string[]
   /** アルバムの定義を読みに行ったか */
   checked: boolean
   items: Map<string, SharedItem>
 }
 
+/** まだ答えていない、共有アルバムへの招待。 */
+export interface Invite {
+  id: string
+  coord: string
+  owner: string
+  name: string
+  at: number
+}
+
 export type PendingStatus = 'preparing' | 'waiting' | 'sending' | 'failed'
+
+/** 送るファイル */
+type Shot = Picture & { x: string }
 
 export interface Pending {
   tmp: string
-  target: string // 'lib' かアルバムの公開鍵
+  target: string // 'lib' かアルバムの id
+  /** この端末から選んだファイルか、ライブラリの写真 */
+  source: File | Item
   status: PendingStatus
   error?: string
   thumbUrl?: string
-  w: number
-  h: number
-  taken: number
-  /** 描き直して暗号化したもの */
-  sealed?: { full: Sealed; thumb: Sealed; prepared: Prepared }
-  /** 署名済み（やり直すときに使う） */
-  signed?: { record: Event; authFull: string; authThumb: string; plain: string }
+  /** 送る用意ができたもの。もう公開されている写真なら、そのファイル（送り直さない） */
+  ready?: { full: Shot; thumb: Shot } | { known: PhotoFile }
+  /** 署名済み（やり直すときに使う）。記録は、受け付けたサーバーごと */
+  signed?: { at: number; auths: string[]; records: Map<string, Event> }
 }
 
 export interface Relays {
   read: string[]
   write: string[]
-  inbox: string[]
 }
 
 export interface State {
@@ -136,6 +174,8 @@ export interface State {
   relays: Relays
   servers: string[]
   lib: Map<string, LibItem>
+  /** 公開したライブラリの写真 */
+  files: Map<string, FileItem>
   /** Nostr に投稿した写真 */
   posted: Map<string, PostedItem>
   albums: Map<string, Album>
@@ -151,9 +191,10 @@ export const state: State = {
   profile: null,
   names: new Map(),
   contacts: [],
-  relays: { read: [], write: [], inbox: [] },
+  relays: { read: [], write: [] },
   servers: [],
   lib: new Map(),
+  files: new Map(),
   posted: new Map(),
   albums: new Map(),
   invites: new Map(),
@@ -250,8 +291,7 @@ function apply(e: Event, r: RecordType, plain: string, persist = true): boolean 
       const keys = albumKeys(k.sk)
       if (keys.pk !== r.album) return false
       if (!state.albums.has(keys.pk))
-        state.albums.set(keys.pk, { pk: keys.pk, keys, owner: k.owner, def: null, checked: false, items: new Map() })
-      state.invites.delete(keys.pk)
+        state.albums.set(keys.pk, { id: keys.pk, keys, owner: k.owner, def: null, guests: [], checked: false, items: new Map() })
     }
   } else if (r.type === 'album') {
     const a = state.albums.get(r.album)
@@ -262,7 +302,7 @@ function apply(e: Event, r: RecordType, plain: string, persist = true): boolean 
     const a = state.albums.get(r.album)
     if (!a) return false
     const photo = gone ? null : parsePhoto(plain)
-    if (photo) a.items.set(coord, { scope: a.pk, id: r.id, coord, author: e.pubkey, photo, at: e.created_at })
+    if (photo) a.items.set(coord, { scope: a.id, id: r.id, coord, author: e.pubkey, photo, at: e.created_at })
     else a.items.delete(coord)
   }
   emit()
@@ -270,7 +310,7 @@ function apply(e: Event, r: RecordType, plain: string, persist = true): boolean 
 }
 
 // 自分宛てに暗号化した記録は、Face ID のあとでまとめて開く（SDK のキャッシュの60秒のあいだ）
-type Job = { kind: 'self'; e: Event; r: RecordType } | { kind: 'invite'; e: Event }
+type Job = { e: Event; r: RecordType }
 const jobs: Job[] = []
 let working = false
 
@@ -292,11 +332,9 @@ async function work() {
           blockAsks++
           await ensureKey()
           await blocks.open()
-        } else if (job.kind === 'self') {
+        } else {
           const plain = isDeleted(job.e) ? '' : await selfDecrypt(job.e.content)
           apply(job.e, job.r, plain)
-        } else {
-          await openInvite(job.e)
         }
       } catch (e) {
         if (isUserCancel(e) && !(forBlocks && !wantsBlocks())) {
@@ -320,26 +358,7 @@ async function work() {
   void refreshAlbums()
 }
 
-async function openInvite(wrap: Event) {
-  const me = state.me
-  if (!me) return
-  const seen = await db.get<boolean>('meta', `wrap:${wrap.id}`)
-  if (seen) return
-  await ensureKey()
-  const inv = await unwrapInvite(keys, wrap, me)
-  await db.put('meta', `wrap:${wrap.id}`, true)
-  if (!inv) return
-  if (state.albums.has(inv.album) || declined.has(inv.album)) return
-  const prev = state.invites.get(inv.album)
-  if (!prev || prev.at < inv.at) {
-    state.invites.set(inv.album, inv)
-    void db.put('meta', `invite:${inv.album}`, inv)
-  }
-  void loadNames([inv.owner])
-  emit()
-}
-
-/** リレーから受け取った記録を取り込む。 */
+/** リレーから受け取った、前の暗号化した記録を取り込む。 */
 function absorb(events: Event[], from?: Album) {
   for (const e of events) {
     const r = checkEvent(e)
@@ -349,8 +368,8 @@ function absorb(events: Event[], from?: Album) {
     if (cur && (cur.id === e.id || !newer(e, cur))) continue
     if (r.type === 'lib' || r.type === 'key') {
       if (e.pubkey !== state.me) continue
-      enqueue({ kind: 'self', e, r })
-    } else if (from && r.album === from.pk) {
+      enqueue({ e, r })
+    } else if (from?.keys && r.album === from.id) {
       let plain = ''
       if (!isDeleted(e)) {
         try {
@@ -363,6 +382,62 @@ function absorb(events: Event[], from?: Album) {
     }
   }
 }
+
+// ── 公開の写真とアルバム（flow.share） ─────────────────
+// 受け取ったイベントをそのまま持ち、変わるたびに shelfOf で組み立て直す。
+const received = new Map<string, Event>()
+const OPEN_KINDS = new Set([FILE_META, REACTION, RSVP, PICTURE_SET, ...INVITATION_KINDS, KIND_DELETE])
+
+const publicPhoto = (p: PhotoFile, at: number): Photo => {
+  const ref: BlobRef = { x: p.x, key: '', iv: '', type: p.type, w: p.w ?? 1, h: p.h ?? 1, size: p.size ?? 0 }
+  const photo: Photo = { full: ref, thumb: ref, servers: [], taken: at, added: at, src: p.url }
+  if (p.thumb) photo.thumbSrc = p.thumb
+  return photo
+}
+const shortId = (id: string) => id.slice(0, 32)
+
+/** 署名を確かめて取り込む。 */
+function take(events: Event[]) {
+  let fresh = false
+  for (const e of events) {
+    if (received.has(e.id) || !(OPEN_KINDS.has(e.kind) || isJoin(e)) || !isValid(e)) continue
+    received.set(e.id, e)
+    fresh = true
+  }
+  if (!fresh) return
+  arrange()
+  void db.put('meta', 'public', [...received.values()])
+}
+
+function arrange() {
+  const me = state.me
+  if (!me) return
+  const shelf = shelfOf(received.values(), me)
+  state.files.clear()
+  for (const p of shelf.library) {
+    const photo = publicPhoto(p, p.at)
+    if (shelf.favorites.has(p.id)) photo.fav = true
+    state.files.set(p.id, { scope: 'file', id: shortId(p.id), coord: p.id, author: p.author, photo, at: p.at })
+  }
+  const ids = new Set(shelf.albums.map((a) => a.id))
+  for (const a of state.albums.values()) if (a.coord && !ids.has(a.id)) state.albums.delete(a.id)
+  for (const s of shelf.albums) {
+    const items = new Map(
+      s.photos.map((p): [string, SharedItem] => [p.id, { scope: s.id, id: shortId(p.id), coord: p.id, author: p.author, photo: publicPhoto(p, p.at), at: p.at }]),
+    )
+    const next = { id: s.id, coord: s.coord, owner: s.owner, def: { name: s.name, members: s.members, hidden: [] }, guests: s.guests, checked: true, items }
+    // 開いている画面が同じものを見続けられるように、中身だけを差し替える
+    const cur = state.albums.get(s.id)
+    if (cur) Object.assign(cur, next)
+    else state.albums.set(s.id, next)
+  }
+  state.invites.clear()
+  for (const s of shelf.invites)
+    if (!declined.has(s.id)) state.invites.set(s.id, { id: s.id, coord: s.coord, owner: s.owner, name: s.name, at: s.event.created_at })
+  emit()
+}
+
+const shelfNow = () => shelfOf(received.values(), state.me!)
 
 // ── 始める・読む ─────────────────────────
 
@@ -407,8 +482,9 @@ export async function start(pk: string) {
     const r = checkType(c.event)
     if (r) apply(c.event, r, c.plain, false)
   }
-  const invites = await db.all<Invite>('meta').then((xs) => xs.filter((x): x is Invite => !!x && typeof x === 'object' && 'sk' in x))
-  for (const inv of invites) if (!state.albums.has(inv.album) && !declined.has(inv.album)) state.invites.set(inv.album, inv)
+  // 保存する前に署名を確かめている
+  for (const e of (await db.get<Event[]>('meta', 'public')) ?? []) received.set(e.id, e)
+  arrange()
   const posted = await db.get<unknown[]>('meta', 'posted')
   if (Array.isArray(posted)) setPosted(posted.map(parsePosted).filter((p): p is PostedPhoto => !!p))
   emit()
@@ -431,15 +507,27 @@ function setPosted(list: PostedPhoto[]) {
 /** 投稿の読み先：自分の書き込み用リレー（投稿が置いてあるところ）と yabu.me。 */
 const postRelays = () => uniq([...state.relays.write, ...state.relays.read, FALLBACK]).slice(0, 6)
 
-/** Nostr に投稿した写真を読む（kind:20 と kind:1）。消した投稿（kind:5）は出さない。読むだけ。 */
-async function loadPosted(me: string) {
+/**
+ * 公開したものを読む：Nostr に投稿した写真（kind:20 と kind:1）、ライブラリの写真（kind:1063）、共有アルバム。
+ * 消した投稿（kind:5）は出さない。
+ */
+async function loadPublic(me: string) {
   const relays = postRelays()
-  const [pictures, notes, deletes] = await Promise.all([
+  const [pictures, notes, deletes, mine, likes, albums, invited] = await Promise.all([
     queryAll(relays, { kinds: [KIND_PICTURE], authors: [me] }, 8),
     queryAll(relays, { kinds: [KIND_NOTE], authors: [me] }, 8),
     queryAll(relays, { kinds: [KIND_DELETE], authors: [me] }, 4),
+    queryAll(relays, { kinds: [FILE_META, RSVP], authors: [me] }, 8),
+    queryAll(relays, { kinds: [REACTION], authors: [me], '#k': [String(FILE_META)] }, 4),
+    query(readRelays(), { kinds: [PICTURE_SET, ...INVITATION_KINDS], authors: [me], '#l': ['album'], limit: 500 }),
+    query(readRelays(), { kinds: [PICTURE_SET], '#p': [me], '#l': ['album'], limit: 500 }),
   ])
   if (state.me !== me) return
+  // 削除の依頼は、写真・お気に入り・アルバムのものだけを取り込む（ほかの種類は使わない）
+  const ours = deletes.filter((e) => e.tags.some((t) => t[0] === 'k' && OPEN_KINDS.has(Number(t[1]))))
+  take([...ours, ...mine, ...likes, ...albums, ...invited])
+  void loadAnswered(me)
+  void loadNames([...state.invites.values()].map((i) => i.owner))
   const gone = deletedNotes(deletes, me)
   const seen = new Set<string>()
   const list: PostedPhoto[] = []
@@ -453,6 +541,21 @@ async function loadPosted(me: string) {
   setPosted(list)
   void db.put('meta', 'posted', list)
   emit()
+}
+
+/** 参加・未定と答えた招待状のうち、共有アルバムのあるもの。そのあと、アルバムの中身を読む。 */
+async function loadAnswered(me: string) {
+  const hosts = uniq(
+    [...received.values()]
+      .filter((e) => e.kind === RSVP && e.pubkey === me && e.tags.some((t) => t[0] === 'status' && (t[1] === 'accepted' || t[1] === 'tentative')))
+      .map((e) => splitCoord(e.tags.find((t) => t[0] === 'a')?.[1] ?? '')?.pubkey ?? ''),
+  ).filter((p) => p && p !== me)
+  if (hosts.length) {
+    const got = await query(readRelays(), { kinds: INVITATION_KINDS, authors: hosts.slice(0, 300), '#l': ['album'], limit: 500 })
+    if (state.me !== me) return
+    take(got)
+  }
+  await refreshAlbums()
 }
 
 /** 端末に保存した記録の種類。保存する前に署名を確かめているので、ここでは形だけを見る。 */
@@ -470,7 +573,7 @@ export async function load() {
   const me = state.me
   if (!me) return
   lastLoad = Date.now()
-  const meta = await query(AGGREGATORS, { kinds: [0, 3, 10002, 10050, SERVER_LIST_KIND], authors: [me] }, 4000)
+  const meta = await query(AGGREGATORS, { kinds: [0, 3, 10002, SERVER_LIST_KIND], authors: [me] }, 4000)
   if (state.me !== me) return
   // 読めなかったものや、保存より古い版しか返らなかったものは、前回の内容を残す
   state.profile = profileOf(newestOf(meta, me, 0)) ?? state.profile
@@ -480,19 +583,17 @@ export async function load() {
     contactsAt = follows.created_at
   }
   saveMine()
-  const rl = relayList(newestOf(meta, me, 10002))
-  state.relays = { ...rl, inbox: inboxOf(newestOf(meta, me, 10050)) }
+  state.relays = relayList(newestOf(meta, me, 10002))
   peopleRelays.set(me, state.relays)
   // サーバー一覧は、自分のリレーにもあることがある
   let serverEvent = newestOf(meta, me, SERVER_LIST_KIND)
   if (!serverEvent) serverEvent = newestOf(await query(readRelays(), { kinds: [SERVER_LIST_KIND], authors: [me] }, 3000), me, SERVER_LIST_KIND)
   state.servers = serversOrDefault(serversOf(serverEvent))
   emit()
-  void loadPosted(me).catch(() => {})
+  void loadPublic(me).catch(() => {})
 
-  const [mine, wraps, blocked] = await Promise.all([
+  const [mine, blocked] = await Promise.all([
     queryAll(readRelays(), { kinds: [KIND_APP], authors: [me] }),
-    query(uniq([...state.relays.inbox, ...readRelays()]), { kinds: [KIND_WRAP], '#p': [me], '#k': [String(KIND_APP)], limit: 200 }, 5000),
     query(readRelays(), { kinds: [BLOCKS_KIND], authors: [me] }, 5000),
   ])
   if (state.me !== me) return
@@ -501,7 +602,7 @@ export async function load() {
   if (blocks.list.sealed !== sealed) blockAsks = 0
   void work()
   absorb(mine.filter((e) => e.pubkey === me))
-  for (const w of wraps) enqueue({ kind: 'invite', e: w })
+  take(mine.filter(isJoin))
   state.loaded = true
   emit()
   void refreshAlbums()
@@ -515,10 +616,9 @@ export function refreshIfStale() {
 async function relaysOf(pks: string[]): Promise<void> {
   const missing = pks.filter((p) => !peopleRelays.has(p))
   if (!missing.length) return
-  const got = await query(AGGREGATORS, { kinds: [0, 10002, 10050], authors: missing.slice(0, 300) }, 4000)
+  const got = await query(AGGREGATORS, { kinds: [0, 10002], authors: missing.slice(0, 300) }, 4000)
   for (const pk of missing) {
-    const rl = relayList(newestOf(got, pk, 10002))
-    peopleRelays.set(pk, { ...rl, inbox: inboxOf(newestOf(got, pk, 10050)) })
+    peopleRelays.set(pk, relayList(newestOf(got, pk, 10002)))
     const p = profileOf(newestOf(got, pk, 0))
     if (p) state.names.set(pk, p)
   }
@@ -527,11 +627,17 @@ async function relaysOf(pks: string[]): Promise<void> {
 }
 
 let refreshing = false
+let again = false
 async function refreshAlbums() {
-  if (refreshing || !state.me) return
+  if (!state.me) return
+  // 読んでいるあいだに増えたアルバムは、終わってからもう一度回って読む
+  if (refreshing) return void (again = true)
   refreshing = true
   try {
-    for (const a of [...state.albums.values()]) await loadAlbum(a)
+    do {
+      again = false
+      for (const a of [...state.albums.values()]) await (a.coord ? loadOpen(a, a.coord) : loadOld(a))
+    } while (again && state.me)
   } finally {
     refreshing = false
   }
@@ -543,16 +649,33 @@ function albumRelays(a: Album): string[] {
   return uniq([...readRelays(), ...people.flatMap((p) => peopleRelays.get(p)?.write.slice(0, 3) ?? [])]).slice(0, 16)
 }
 
-async function loadAlbum(a: Album) {
+/** 公開のアルバムの、いちばん新しい版、写真、出欠、外した写真。 */
+async function loadOpen(a: Album, coord: string) {
+  const c = splitCoord(coord)!
+  await relaysOf(membersOf(a))
+  const relays = albumRelays(a)
+  const [heads, gone, inside] = await Promise.all([
+    query(relays, { kinds: [c.kind], authors: [c.pubkey], '#d': [c.d] }),
+    query(relays, { kinds: [KIND_DELETE], authors: [c.pubkey], '#a': [coord] }),
+    queryAll(relays, { kinds: isInvitationAlbum({ coord }) ? [FILE_META, RSVP] : [FILE_META], '#a': [coord] }, 4),
+  ])
+  const ids = inside.filter((e) => e.kind === FILE_META).map((e) => e.id)
+  for (let i = 0; i < ids.length; i += 200) gone.push(...(await query(relays, { kinds: [KIND_DELETE], '#e': ids.slice(i, i + 200), limit: 500 }, 4000)))
+  take([...gone, ...heads, ...inside])
+  void loadNames([...a.items.values()].map((i) => i.author))
+}
+
+/** 前の暗号化したアルバム。 */
+async function loadOld(a: Album) {
   await relaysOf([a.owner, ...(a.def?.members ?? [])])
-  const events = await queryAll(albumRelays(a), { kinds: [KIND_APP], '#p': [a.pk] }, 6)
+  const events = await queryAll(albumRelays(a), { kinds: [KIND_APP], '#p': [a.id] }, 6)
   absorb(events, a)
   a.checked = true
   // メンバーが増えていたら、その人のリレーからも読む
   const more = (a.def?.members ?? []).filter((m) => !peopleRelays.has(m))
   if (more.length) {
     await relaysOf(more)
-    absorb(await queryAll(albumRelays(a), { kinds: [KIND_APP], '#p': [a.pk] }, 6), a)
+    absorb(await queryAll(albumRelays(a), { kinds: [KIND_APP], '#p': [a.id] }, 6), a)
   }
   emit()
 }
@@ -571,7 +694,7 @@ async function requestPersist() {
 }
 
 export async function signOutAndForget(pk: string) {
-  for (const p of state.pending) if (p.thumbUrl) URL.revokeObjectURL(p.thumbUrl)
+  for (const p of state.pending) if (p.thumbUrl?.startsWith('blob:')) URL.revokeObjectURL(p.thumbUrl)
   clearImageCache()
   await dropDb(pk)
   forgetSnapshot(SNAPSHOT(pk))
@@ -587,14 +710,16 @@ export async function signOutAndForget(pk: string) {
     me: null,
     profile: null,
     contacts: [],
-    relays: { read: [], write: [], inbox: [] },
+    relays: { read: [], write: [] },
     servers: [],
     pending: [],
     locked: false,
     loaded: false,
   })
   state.names.clear()
+  received.clear()
   state.lib.clear()
+  state.files.clear()
   state.posted.clear()
   state.albums.clear()
   state.invites.clear()
@@ -610,12 +735,12 @@ export const byAdded = (a: Item, b: Item) => a.photo.added - b.photo.added || a.
 export function libraryItems(): LibItem[] {
   return [...state.lib.values()].filter((i) => !i.photo.trashed).sort(byTaken)
 }
-/** ライブラリの画面：この端末から足した写真と、Nostr に投稿した写真を、撮った（投稿した）日時の順に。 */
+/** ライブラリの画面：足した写真と、Nostr に投稿した写真を、足した（投稿した）日時の順に。前の暗号化した写真は、撮った日時。 */
 export function libraryView(): Item[] {
-  return [...libraryItems(), ...state.posted.values()].sort(byTaken)
+  return [...libraryItems(), ...state.files.values(), ...state.posted.values()].sort(byTaken)
 }
-export function favoriteItems(): LibItem[] {
-  return libraryItems().filter((i) => i.photo.fav)
+export function favoriteItems(): Item[] {
+  return libraryView().filter((i) => i.photo.fav)
 }
 export function trashedItems(): LibItem[] {
   return [...state.lib.values()].filter((i) => i.photo.trashed).sort((a, b) => a.photo.trashed! - b.photo.trashed!)
@@ -629,7 +754,7 @@ export function membersOf(a: Album): string[] {
 /** 自分がまだメンバーか。定義を読めていないあいだはメンバーとして扱う。 */
 export function isMember(a: Album): boolean {
   if (!state.me) return false
-  if (a.owner === state.me) return true
+  if (a.coord || a.owner === state.me) return true
   if (!a.checked) return true
   return !!a.def && a.def.members.includes(state.me)
 }
@@ -647,12 +772,12 @@ function newestAdded(a: Album): number {
 }
 
 export function albumName(a: Album): string {
-  return a.def?.name || state.invites.get(a.pk)?.name || ''
+  return a.def?.name ?? ''
 }
 
-/** アルバムの写真：メンバーが書いたもので、持ち主が隠していないもの。ブロックした人の写真は出さない。 */
+/** アルバムの写真：メンバー（招待状なら、答えた人も）のもの。ブロックした人の写真は出さない。 */
 export function albumItems(a: Album): SharedItem[] {
-  const members = new Set(membersOf(a))
+  const members = new Set([...membersOf(a), ...a.guests])
   const hidden = new Set(a.def?.hidden ?? [])
   return [...a.items.values()].filter((i) => members.has(i.author) && !hidden.has(i.coord) && !isBlocked(i.author)).sort(byAdded)
 }
@@ -799,6 +924,7 @@ function relaysForAlbum(a: Album): string[] {
   return uniq([...writeRelays(), ...(peopleRelays.get(a.owner)?.write.slice(0, 3) ?? [])]).slice(0, 12)
 }
 
+// 前の暗号化した写真は、記録を書き直す。公開した写真は、お気に入り（kind:7）を足すか、取り消す
 async function writeLib(item: LibItem, photo: Photo) {
   const r: RecordType = { type: 'lib', id: item.id }
   const plain = JSON.stringify(photo)
@@ -806,7 +932,12 @@ async function writeLib(item: LibItem, photo: Photo) {
   apply(ev, r, plain)
 }
 
-export async function setFavorite(item: LibItem, fav: boolean) {
+export async function setFavorite(item: LibItem | FileItem, fav: boolean) {
+  if (isFile(item)) {
+    const likes = shelfNow().favorites.get(item.coord) ?? []
+    if (fav !== !!likes.length) take([await send(fav ? favoriteTemplate(item.coord) : removalTemplate(likes, REACTION))])
+    return
+  }
   const photo = { ...item.photo }
   if (fav) photo.fav = true
   else delete photo.fav
@@ -825,6 +956,35 @@ export async function restore(items: LibItem[]) {
     await writeLib(i, photo)
   }
 }
+
+/** ライブラリの写真を削除：公開した写真はすぐに削除を依頼し、前の暗号化した写真は「最近削除した項目」へ。 */
+export async function deleteItems(items: (LibItem | FileItem)[]) {
+  const files = items.filter(isFile)
+  if (files.length) await deleteFiles(files)
+  await trash(items.filter((i): i is LibItem => !isFile(i)))
+}
+
+/** 公開した写真：記録の削除を依頼し、ほかで使っていないファイルを、写真のサーバーからも消すよう頼む。 */
+async function deleteFiles(items: FileItem[]) {
+  take([await send(removalTemplate(items.map((i) => i.coord), FILE_META))])
+  const me = state.me!
+  const urls = [
+    ...[...state.files.values(), ...state.posted.values()].flatMap((i) => [i.photo.src, i.photo.thumbSrc]),
+    ...[...state.albums.values()].flatMap((a) => [...a.items.values()].filter((i) => i.author === me).flatMap((i) => [i.photo.src, i.photo.thumbSrc])),
+  ]
+  for (const url of new Set(items.flatMap((i) => [i.photo.src, i.photo.thumbSrc]))) {
+    const hash = url && hashIn(url)
+    if (!hash || urls.some((u) => u?.includes(hash))) continue
+    try {
+      await deleteBlob([url.slice(0, url.indexOf(`/${hash}`))], hash, authorization(await sign(authTemplate('delete', [hash]))))
+    } catch {
+      /* 記録の削除は頼んである */
+    }
+  }
+}
+
+/** URL の中の、ファイルの SHA-256（Blossom の URL）。 */
+const hashIn = (url: string) => /\/([0-9a-f]{64})(?:\.[a-z0-9]+)?$/i.exec(url)?.[1] ?? null
 
 /** 完全に削除：記録を空にして置き換え、削除を依頼し、ほかで使っていない写真をサーバーから消す。 */
 export async function purge(items: LibItem[]) {
@@ -856,18 +1016,40 @@ export async function purge(items: LibItem[]) {
 
 let preparing = 0
 const prepQueue: Pending[] = []
-const files = new WeakMap<Pending, File>()
 
-/** 選んだ写真を描き直して暗号化する（鍵は要らない）。終わったら、送るのを待つ。 */
-export function addFiles(list: File[], target: string) {
-  for (const f of list) {
-    const p: Pending = { tmp: randomId(), target, status: 'preparing', w: 1, h: 1, taken: now() }
-    files.set(p, f)
+/** 選んだ写真を送る用意をする（鍵は要らない）。終わったら、確認の「追加」を待つ。target は 'lib' かアルバムの id。 */
+export function addPhotos(list: (File | Item)[], target: string) {
+  for (const source of list) {
+    const p: Pending = { tmp: randomId(), target, source, status: 'preparing' }
     state.pending.push(p)
     prepQueue.push(p)
   }
   emit()
   void runPrep()
+}
+
+const shot = async (pic: Picture): Promise<Shot> => ({ ...pic, x: await sha256Hex(pic.bytes) })
+
+/** 送るもの：選んだファイルは描き直す。前の暗号化した写真は開いて、別の公開の写しにする。公開した写真は、そのまま指す。 */
+async function readyFor(source: File | Item): Promise<NonNullable<Pending['ready']>> {
+  if (source instanceof Blob) {
+    const { full, thumb } = await prepare(source)
+    return { full: await shot(full), thumb: await shot(thumb) }
+  }
+  const { photo } = source
+  if (!photo.src) {
+    const plain = async (ref: BlobRef) => {
+      const blob = await fetchAndOpen(photo.servers, ref)
+      return shot({ bytes: new Uint8Array(await blob.arrayBuffer()), type: ref.type, w: ref.w, h: ref.h })
+    }
+    return { full: await plain(photo.full), thumb: await plain(photo.thumb) }
+  }
+  const x = photo.full.x || hashIn(photo.src) || (await sha256Hex(new Uint8Array(await (await fetchPosted(photo.src)).arrayBuffer())))
+  const known: PhotoFile = { url: photo.src, x: x.toLowerCase(), type: photo.full.type }
+  if (photo.full.size) known.size = photo.full.size
+  if (photo.full.w > 1 && photo.full.h > 1) Object.assign(known, { w: photo.full.w, h: photo.full.h })
+  if (photo.thumbSrc) known.thumb = photo.thumbSrc
+  return { known }
 }
 
 async function runPrep() {
@@ -876,13 +1058,10 @@ async function runPrep() {
     preparing++
     void (async () => {
       try {
-        const prepared = await prepare(files.get(p)!)
-        const [full, thumb] = await Promise.all([seal(prepared.full.bytes), seal(prepared.thumb.bytes)])
-        p.sealed = { full, thumb, prepared }
-        p.w = prepared.full.w
-        p.h = prepared.full.h
-        p.taken = prepared.taken
-        p.thumbUrl = URL.createObjectURL(new Blob([prepared.thumb.bytes as BlobPart], { type: prepared.thumb.type }))
+        const ready = await readyFor(p.source)
+        p.ready = ready
+        if ('known' in ready) p.thumbUrl = ready.known.thumb ?? ready.known.url
+        else p.thumbUrl = URL.createObjectURL(new Blob([ready.thumb.bytes as BlobPart], { type: ready.thumb.type }))
         p.status = 'waiting'
       } catch {
         p.status = 'failed'
@@ -891,20 +1070,14 @@ async function runPrep() {
         preparing--
         emit()
         void runPrep()
-        if (!preparing && !prepQueue.length) void sendWaiting()
       }
     })()
   }
 }
 
-/** 送るのを待っている写真（Face ID の確認がまだ）。 */
+/** 送るのを待っている写真（「追加」を押すまで、何も外へ出さない）。 */
 export function waitingCount(): number {
   return state.pending.filter((p) => p.status === 'waiting').length
-}
-
-/** 鍵がキャッシュにあれば、そのまま送る。なければ、押されるのを待つ（confirmSend）。 */
-async function sendWaiting() {
-  if (isWarm()) await sendNow()
 }
 
 /** 「追加」を押した処理の中で呼ぶ。 */
@@ -919,7 +1092,7 @@ export function cancelWaiting() {
 }
 
 export function drop(p: Pending) {
-  if (p.thumbUrl) URL.revokeObjectURL(p.thumbUrl)
+  if (p.thumbUrl?.startsWith('blob:')) URL.revokeObjectURL(p.thumbUrl)
   state.pending = state.pending.filter((x) => x !== p)
   emit()
 }
@@ -932,10 +1105,12 @@ async function sendNow() {
   sending = true
   try {
     // 先に、まとめて署名する（キャッシュの60秒のあいだに）
-    const batch = state.pending.filter((p) => p.status === 'waiting' && p.sealed)
+    const batch = state.pending.filter((p) => p.status === 'waiting' && p.ready)
+    // 選んだ順に並ぶように、1秒ずつずらす
+    let at = now() - batch.length
     for (const p of batch) {
       try {
-        await signPending(p)
+        await signPending(p, ++at)
         p.status = 'sending'
       } catch (e) {
         if (isUserCancel(e)) {
@@ -961,59 +1136,36 @@ async function sendNow() {
   }
 }
 
-async function signPending(p: Pending) {
-  const s = p.sealed!
-  const servers = state.servers.length ? state.servers : serversOrDefault([])
-  const ref = (x: Sealed, pic: { type: string; w: number; h: number }): BlobRef => ({
-    x: x.x,
-    size: x.bytes.length,
-    key: x.key,
-    iv: x.iv,
-    type: pic.type,
-    w: pic.w,
-    h: pic.h,
-  })
-  const photo: Photo = {
-    full: ref(s.full, s.prepared.full),
-    thumb: ref(s.thumb, s.prepared.thumb),
-    servers,
-    taken: s.prepared.taken,
-    added: now(),
+async function signPending(p: Pending, at: number) {
+  const ready = p.ready!
+  const album = p.target === 'lib' ? null : state.albums.get(p.target)?.coord
+  if (album === undefined) throw new Error('no album')
+  const records = new Map<string, Event>()
+  const auths: string[] = []
+  if ('known' in ready) records.set('', await sign(photoTemplate(ready.known, album, at)))
+  else {
+    const { full, thumb } = ready
+    // URL はサーバーごとに決まるので、どこが受け付けてもよいように、先にまとめて署名する（キャッシュの60秒のあいだに）
+    for (const s of serversOrDefault(state.servers)) {
+      const file: PhotoFile = { url: blobUrl(s, full.x, full.type), x: full.x, type: full.type, size: full.bytes.length, w: full.w, h: full.h, thumb: blobUrl(s, thumb.x, thumb.type) }
+      records.set(s, await sign(photoTemplate(file, album, at)))
+    }
+    for (const f of [thumb, full]) auths.push(authorization(await sign(authTemplate('upload', [f.x]))))
   }
-  const plain = JSON.stringify(photo)
-  const id = randomId()
-  let r: RecordType
-  let content: string
-  if (p.target === 'lib') {
-    r = { type: 'lib', id }
-    content = await selfEncrypt(plain)
-  } else {
-    const a = state.albums.get(p.target)
-    if (!a) throw new Error('no album')
-    r = { type: 'shared', album: a.pk, id }
-    content = sealForAlbum(a.keys, plain)
-  }
-  const record = await sign(recordTemplate(r, content))
-  const authFull = authorization(await sign(authTemplate('upload', [s.full.x])))
-  const authThumb = authorization(await sign(authTemplate('upload', [s.thumb.x])))
-  markWarm()
-  p.signed = { record, authFull, authThumb, plain }
+  p.signed = { at, auths, records }
 }
 
 async function deliver(p: Pending) {
-  const s = p.sealed!
+  const ready = p.ready!
   const g = p.signed!
   try {
-    const servers = (parsePhoto(g.plain)?.servers ?? state.servers)
-    await upload(servers, s.thumb.bytes, s.thumb.x, g.authThumb)
-    await upload(servers, s.full.bytes, s.full.x, g.authFull)
+    let server = ''
+    if (!('known' in ready)) server = await upload([...g.records.keys()], [ready.thumb, ready.full].map((f, i) => ({ ...f, auth: g.auths[i]! })))
+    const record = g.records.get(server)!
     const a = p.target === 'lib' ? null : state.albums.get(p.target)
-    const ok = await publish(a ? relaysForAlbum(a) : writeRelays(), g.record)
+    const ok = await publish(a ? relaysForAlbum(a) : writeRelays(), record)
     if (!ok.length) throw new Error('not delivered')
-    // 並べる写真は、送ったものを端末にも置く（取りに行かなくてよい）
-    void db.put('thumbs', s.thumb.x, new Blob([s.prepared.thumb.bytes as BlobPart], { type: s.prepared.thumb.type }))
-    const r = checkEvent(g.record)
-    if (r) apply(g.record, r, g.plain)
+    take([record])
     drop(p)
   } catch (e) {
     p.status = 'failed'
@@ -1026,8 +1178,8 @@ async function deliver(p: Pending) {
 export function retry(p: Pending): Promise<void> {
   void unlock().catch(() => {})
   return (async () => {
-    if (!p.sealed) return drop(p)
-    if (!p.signed || p.signed.record.created_at < now() - 60 * 60) {
+    if (!p.ready) return drop(p)
+    if (!p.signed || p.signed.at < now() - 60 * 60) {
       p.status = 'waiting'
       emit()
       return sendNow()
@@ -1040,136 +1192,91 @@ export function retry(p: Pending): Promise<void> {
 
 // ── 共有アルバム ─────────────────────────
 
-async function writeDef(a: Album, def: AlbumDef) {
-  const r: RecordType = { type: 'album', album: a.pk }
-  const plain = JSON.stringify(def)
-  const ev = await send(recordTemplate(r, sealForAlbum(a.keys, plain)), relaysForAlbum(a))
-  apply(ev, r, plain)
-}
-
-async function writeKey(a: AlbumKeys, owner: string) {
-  const r: RecordType = { type: 'key', album: a.pk }
-  const plain = JSON.stringify({ sk: a.sk, owner })
-  const ev = await send(recordTemplate(r, await selfEncrypt(plain)))
-  apply(ev, r, plain)
-}
-
-/** 参加の知らせを送る。相手の受信用のリレー（なければ読み込み用、yabu.me）へ。届いた人の一覧を返す。 */
-async function sendInvites(a: Album, people: string[]): Promise<string[]> {
-  const me = state.me!
+/** アルバムの版を送る先：自分の書き込み用リレーと、招いた人の読み込み用リレー。 */
+async function relaysToInvite(people: string[]): Promise<string[]> {
   await relaysOf(people)
-  await ensureKey()
-  const reached: string[] = []
-  for (const p of people) {
-    try {
-      const wrap = await wrapInvite(keys, me, a.keys, albumName(a), p)
-      const rl = peopleRelays.get(p)
-      const to = uniq([...(rl?.inbox.length ? rl.inbox : (rl?.read.slice(0, 3) ?? [])), FALLBACK])
-      if ((await publish(to, wrap)).length) reached.push(p)
-    } catch (e) {
-      if (isUserCancel(e)) throw e
-    }
-  }
-  return reached
+  return uniq([...writeRelays(), ...people.flatMap((p) => peopleRelays.get(p)?.read.slice(0, 2) ?? [])]).slice(0, 16)
 }
 
-export async function createAlbum(name: string, people: string[]): Promise<{ album: Album; unreached: string[] }> {
+export async function createAlbum(name: string, people: string[]): Promise<Album> {
   const me = state.me
   if (!me) throw new Error('no key')
-  const keys = newAlbum()
-  const album: Album = { pk: keys.pk, keys, owner: me, def: null, checked: true, items: new Map() }
-  state.albums.set(keys.pk, album)
-  try {
-    await writeKey(keys, me)
-    await writeDef(album, { name, members: uniq(people.filter((p) => p !== me)), hidden: [] })
-  } catch (e) {
-    if (!album.def) state.albums.delete(keys.pk)
-    emit()
-    throw e
-  }
-  const reached = people.length ? await sendInvites(album, album.def!.members) : []
-  return { album, unreached: album.def!.members.filter((p) => !reached.includes(p)) }
+  const ev = await send(albumTemplate(name, people.filter((p) => p !== me)), await relaysToInvite(people))
+  take([ev])
+  const album = state.albums.get(parseAlbum(ev)?.id ?? '')
+  if (!album) throw new Error('not parsed')
+  return album
 }
 
-export async function renameAlbum(a: Album, name: string) {
-  if (!a.def || a.owner !== state.me) return
-  await writeDef(a, { ...a.def, name })
+const headOf = (a: Album) => shelfNow().albums.find((s) => s.coord === a.coord)?.event
+
+/** 自分のアルバムを書き直す。直前にリレーの最新を読む。 */
+async function changeAlbum(a: Album, change: (def: AlbumDef) => { name: string; members: string[] }) {
+  if (!a.coord || a.owner !== state.me || isInvitationAlbum({ coord: a.coord })) return
+  const c = splitCoord(a.coord)!
+  take(await query(uniq([...readRelays(), ...writeRelays()]), { kinds: [c.kind], authors: [c.pubkey], '#d': [c.d] }, 4000))
+  const prev = headOf(a)
+  if (!prev || !a.def) throw new Error('no album')
+  const before = a.def.members
+  const next = change(a.def)
+  take([await send(albumTemplate(next.name, next.members, prev), await relaysToInvite(uniq([...before, ...next.members])))])
 }
 
-export async function addMembers(a: Album, people: string[]): Promise<string[]> {
-  if (!a.def || a.owner !== state.me) return []
-  const fresh = uniq(people).filter((p) => p !== a.owner && !a.def!.members.includes(p))
-  if (!fresh.length) return []
-  await writeDef(a, { ...a.def, members: [...a.def.members, ...fresh] })
-  const reached = await sendInvites(a, fresh)
-  return fresh.filter((p) => !reached.includes(p))
-}
-
-export async function removeMember(a: Album, pk: string) {
-  if (!a.def || a.owner !== state.me) return
-  await writeDef(a, { ...a.def, members: a.def.members.filter((m) => m !== pk) })
-}
+export const renameAlbum = (a: Album, name: string) => changeAlbum(a, (d) => ({ ...d, name }))
+export const addMembers = (a: Album, people: string[]) => changeAlbum(a, (d) => ({ ...d, members: uniq([...d.members, ...people]).filter((p) => p !== a.owner) }))
+export const removeMember = (a: Album, pk: string) => changeAlbum(a, (d) => ({ ...d, members: d.members.filter((m) => m !== pk) }))
 
 export async function acceptInvite(inv: Invite) {
-  const keys = albumKeys(inv.sk)
-  await writeKey(keys, inv.owner)
-  state.invites.delete(inv.album)
-  void db.del('meta', `invite:${inv.album}`)
-  const a = state.albums.get(keys.pk)
-  if (a) await loadAlbum(a)
+  take([await send(joinTemplate(inv.coord, true, shelfNow().joins.get(inv.coord)))])
+  const a = state.albums.get(inv.id)
+  if (a) await loadOpen(a, inv.coord)
 }
 
 export function declineInvite(inv: Invite) {
-  declined.add(inv.album)
+  declined.add(inv.id)
   saveDeclined()
-  state.invites.delete(inv.album)
-  void db.del('meta', `invite:${inv.album}`)
+  state.invites.delete(inv.id)
   emit()
 }
 
-/** 退出（メンバー）か、削除（持ち主）。自分の鍵の記録を空にする。持ち主は定義も空にする。 */
+/** 退出（メンバー）か、削除（持ち主）。招待状のアルバムは「招待状」でだけ変える。 */
 export async function leaveAlbum(a: Album) {
+  if (a.coord) {
+    if (isInvitationAlbum({ coord: a.coord })) return
+    const shelf = shelfNow()
+    const event = shelf.albums.find((s) => s.coord === a.coord)?.event
+    if (!event) return
+    if (a.owner === state.me) take([await send(albumRemovalTemplate({ coord: a.coord, event }), await relaysToInvite(a.def?.members ?? []))])
+    else take([await send(joinTemplate(a.coord, false, shelf.joins.get(a.coord)))])
+    return
+  }
+  // 前の暗号化したアルバム：自分の鍵の記録を空にする。持ち主は定義も空にする
   if (a.owner === state.me) {
-    const r: RecordType = { type: 'album', album: a.pk }
+    const r: RecordType = { type: 'album', album: a.id }
     const ev = await send(tombstoneTemplate(r), relaysForAlbum(a))
     apply(ev, r, '')
   }
-  const r: RecordType = { type: 'key', album: a.pk }
+  const r: RecordType = { type: 'key', album: a.id }
   const ev = await send(tombstoneTemplate(r))
   apply(ev, r, '')
-  state.albums.delete(a.pk)
+  state.albums.delete(a.id)
   emit()
 }
 
-/** ライブラリの写真をアルバムに入れる。写真はもう送ってあるので、記録だけを書く。 */
-export async function addToAlbum(a: Album, items: Item[]) {
-  // 投稿した写真は入れない（暗号化した写真ではない。送り直しもしない）
-  for (const i of items.filter((x) => !isPosted(x))) {
-    const r: RecordType = { type: 'shared', album: a.pk, id: randomId() }
-    const photo: Photo = { full: i.photo.full, thumb: i.photo.thumb, servers: i.photo.servers, taken: i.photo.taken, added: now() }
-    const plain = JSON.stringify(photo)
-    const ev = await send(recordTemplate(r, sealForAlbum(a.keys, plain)), relaysForAlbum(a))
-    apply(ev, r, plain)
-  }
-}
-
-/** アルバムから外す。自分の写真なら記録を空に、持ち主がほかの人の写真を外すなら定義の「隠す」に入れる。 */
+/** 自分の写真をアルバムから外す（ほかの人の写真は外せない。「招待状」と同じ）。 */
 export async function removeFromAlbum(a: Album, items: SharedItem[]) {
-  const mine = items.filter((i) => i.author === state.me)
-  const others = items.filter((i) => i.author !== state.me)
+  const mine = items.filter(canRemove)
+  if (!mine.length) return
+  if (a.coord) return take([await send(removalTemplate(mine.map((i) => i.coord), FILE_META), relaysForAlbum(a))])
   for (const i of mine) {
-    const r: RecordType = { type: 'shared', album: a.pk, id: i.id }
+    const r: RecordType = { type: 'shared', album: a.id, id: i.id }
     const ev = await send(tombstoneTemplate(r), relaysForAlbum(a))
     apply(ev, r, '')
   }
-  if (mine.length) void send(deletionTemplate(mine.map((i) => i.coord)), relaysForAlbum(a)).catch(() => {})
-  if (others.length && a.owner === state.me && a.def)
-    await writeDef(a, { ...a.def, hidden: uniq([...a.def.hidden, ...others.map((i) => i.coord)]) })
+  void send(deletionTemplate(mine.map((i) => i.coord)), relaysForAlbum(a)).catch(() => {})
 }
 
-export function canRemove(a: Album, item: SharedItem): boolean {
-  return item.author === state.me || a.owner === state.me
-}
+export const canRemove = (item: SharedItem): boolean => item.author === state.me
 
 // ── 人を探す ─────────────────────────
 

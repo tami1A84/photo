@@ -1,7 +1,8 @@
 # 写真
 
 iPhone の Safari（ホーム画面の Web アプリ）向けの、Nostr の写真アプリです。@twig の家族のアプリです。
-写真は端末で暗号化してから写真のサーバー（Blossom）に置き、選んだ Nostr の人とだけ共有アルバムで分け合います。
+＋で足した写真は公開され、写真のサーバー（Blossom）に置きます。共有アルバムも公開で、「[招待状](https://github.com/tami1A84/invitation)」で作ったアルバムも同じ棚に並びます。
+2026-12-26 より前に足した写真とアルバムは暗号化してあり、そのまま自分（と参加していた人）だけが見られます。
 画面・コピー・挙動は `.ghost/` のブランドガイドに従います（AGENTS.md を参照）。
 
 ## 場所
@@ -14,34 +15,37 @@ iPhone の Safari（ホーム画面の Web アプリ）向けの、Nostr の写�
 ```sh
 npm install
 npm run dev      # http://localhost:5173 （パスキーは localhost で作れます）
-npm test         # 暗号化、EXIF、記録の形、参加の知らせ、写真のサーバー、画面の組み立て
+npm test         # 写真とアルバムの形、足す流れ、写真のサーバー、前の暗号化した記録、画面の組み立て
 npm run build    # dist/ に書き出し
 python3 scripts/build-icons.py  # アイコンを書き出し直す（Pillow が必要）
 ```
 
 ## Nostr に書くもの
 
-| もの | 種類 | 中身 |
-| --- | --- | --- |
-| ライブラリの写真 | kind:30078 `photo.atwig.xyz:lib:<id>` | 自分宛ての NIP-44 |
-| アルバムの鍵 | kind:30078 `photo.atwig.xyz:key:<アルバム>` | 自分宛ての NIP-44 |
-| アルバムの定義 | kind:30078 `photo.atwig.xyz:album:<アルバム>` | アルバムの鍵の NIP-44 |
-| アルバムの写真 | kind:30078 `photo.atwig.xyz:shared:<アルバム>:<id>` | アルバムの鍵の NIP-44 |
-| 参加の知らせ | kind:1059（NIP-59）、外側は `p` と `k: 30078` | アルバムの秘密鍵 |
-| 写真のファイル | Blossom（BUD-01・02） | AES-256-GCM で暗号化したバイト列 |
+どれも公開です。
+
+| もの | 種類 |
+| --- | --- |
+| ライブラリの写真 | kind:1063（NIP-94）、`a` なし |
+| 共有アルバムの写真 | kind:1063、`a` はアルバムの座標（「招待状」と同じ形） |
+| 共有アルバム | kind:30006（NIP-51）、ラベル `album`（`xyz.atwig.photo`）、招いた人の `p` |
+| 参加 | kind:30078 `photo.atwig.xyz:join:<持ち主>:<アルバム>`、`a` はアルバムの座標 |
+| お気に入り | kind:7（NIP-25） |
+| 写真のファイル | Blossom（BUD-01・02）、描き直して EXIF を消した写真 |
+
+前の暗号化したもの（読む・直す・消すだけ）：kind:30078 の `lib`・`key`・`album`・`shared`（NIP-44）と、AES-256-GCM のファイル。
 
 詳しくは `.ghost/flow.upload.md` と `.ghost/flow.share.md`。
 
 ## 構成
 
-- `src/lib/crypto.ts` — 写真のファイルの暗号化（AES-256-GCM）。
-- `src/lib/image.ts`・`src/lib/exif.ts` — 描き直し（EXIF を消す）と、撮った日時。
+- `src/lib/albums.ts` — 公開の写真と共有アルバムの形（「ゴースト」と同じ文）。
+- `src/lib/image.ts` — 描き直し（EXIF を消す）。
 - `src/lib/blossom.ts` — 写真のサーバー（送る・取る・消す）。
-- `src/lib/records.ts` — 記録の形と確かめ方。
-- `src/lib/album.ts` — 共有アルバムの鍵と、参加の知らせ（NIP-59）。
-- `src/lib/posted.ts` — Nostr に投稿した写真（kind:20、kind:1）を読む。ライブラリに並べるだけ。
+- `src/lib/records.ts`・`src/lib/album.ts`・`src/lib/crypto.ts` — 前の暗号化した写真とアルバムを開く。
+- `src/lib/posted.ts` — Nostr に投稿した写真（kind:20、kind:1）を読む。
 - `src/lib/store.ts` — 状態、読み込み、書き込み。
-- `src/lib/memories.ts` — メモリー（一年の振り返り）の写真を、撮った日時とお気に入りから選ぶ。
+- `src/lib/memories.ts` — メモリー（一年の振り返り）の写真を、足した日時とお気に入りから選ぶ。
 - `src/lib/music.ts`・`src/lib/soundtrack.ts` — メモリーの曲（@twig の動画の音をもとに、端末で計算して作る）と、流すところ。
 - `src/lib/video.ts` — メモリーを MP4 にする（WebCodecs と mediabunny）。
 - `src/lib/unlock.ts` — 押した処理の中でパスキーを開く（Safari の決まり）。

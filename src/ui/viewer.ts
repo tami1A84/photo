@@ -9,6 +9,8 @@ export interface ViewerActions {
   share: (item: Item) => void
   favorite?: (item: Item) => void
   remove?: (item: Item) => void
+  /** 外せる写真か（なければ、いつも外せる） */
+  removable?: (item: Item) => boolean
   restore?: (item: Item) => void
   byline?: (item: Item) => string | null
 }
@@ -65,8 +67,9 @@ export function viewerScreen(scope: string, items: Item[], startId: string, back
     const by = actions.byline?.(item)
     sub.textContent = by ? `${time.format(d)}・${by}` : time.format(d)
     for (const b of [fav, restoreBtn, removeBtn]) if (b) b.hidden = readOnly(item)
+    if (removeBtn && actions.removable) removeBtn.hidden = !actions.removable(item)
     if (fav) {
-      const on = item.scope === 'lib' && !!item.photo.fav
+      const on = !!item.photo.fav
       fav.classList.toggle('on', on)
       fav.setAttribute('aria-pressed', String(on))
     }

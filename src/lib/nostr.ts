@@ -1,4 +1,4 @@
-// 人の情報を読む：プロフィール（kind:0）、関係リスト（kind:10002）、受信用のリレー（kind:10050）、連絡先（kind:3）。
+// 人の情報を読む：プロフィール（kind:0）、関係リスト（kind:10002）、連絡先（kind:3）。
 // 受け取ったイベントは、使う前に形・署名・作者・種類を確かめる（foundation.family）。
 
 import type { Event } from 'nostr-tools'
@@ -43,16 +43,6 @@ export function relayList(e: Event | null): { read: string[]; write: string[] } 
     if (t[2] !== 'read') write.push(url)
   }
   return { read: uniq(read).slice(0, 10), write: uniq(write).slice(0, 10) }
-}
-
-export function inboxOf(e: Event | null): string[] {
-  const out: string[] = []
-  for (const t of e?.tags ?? []) {
-    if (t[0] !== 'relay') continue
-    const url = relayUrl(t[1])
-    if (url && !out.includes(url)) out.push(url)
-  }
-  return out.slice(0, 3)
 }
 
 /** プロフィール。写真の URL は https だけ（表示してよい人だけに使う：mayLoadPicture）。 */

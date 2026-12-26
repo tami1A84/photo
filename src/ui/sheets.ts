@@ -8,9 +8,8 @@ import { ACCEPT } from '../lib/image'
 import { backupCurrent } from '../lib/keys'
 import {
   acceptInvite,
-  addFiles,
   addMembers,
-  addToAlbum,
+  addPhotos,
   albumItems,
   albumName,
   cancelWaiting,
@@ -20,7 +19,7 @@ import {
   drop,
   isSending,
   leaveAlbum,
-  libraryItems,
+  libraryView,
   loadContactNames,
   isBlocked,
   membersOf,
@@ -34,10 +33,11 @@ import {
   visibleAlbums,
   waitingCount,
   type Album,
+  type Invite,
   type Item,
   type Pending,
 } from '../lib/store'
-import type { Invite } from '../lib/album'
+import { isInvitationAlbum } from '../lib/albums'
 import { avatar, copyNear, errorSheet, isUserCancel, nameOf, openSheet, type Sheet } from './common'
 
 const FAIL = 'できませんでした。もう一度お試しください。'
@@ -71,7 +71,7 @@ export function pickFiles(target: string) {
   input.addEventListener('change', () => {
     const files = [...(input.files ?? [])].filter((f) => f.type.startsWith('image/') || /\.(heic|heif)$/i.test(f.name))
     input.remove()
-    if (files.length) addFiles(files, target)
+    if (files.length) addPhotos(files, target)
   })
   // 閉じられたとき（Safari 16.4 以降の cancel）
   input.addEventListener('cancel', () => input.remove())
@@ -80,7 +80,7 @@ export function pickFiles(target: string) {
 }
 
 let confirmOpen = false
-/** 選んだ写真を送る前の確認。Face ID は「追加」を押したときに出る。 */
+/** 選んだ写真を送る前の確認。公開されることを伝え、「追加」を押すまで何も送らない。Face ID も、そのときに出る。 */
 export function maybeConfirmSend() {
   const n = waitingCount()
   if (!n || confirmOpen || document.querySelector('dialog[open]')) return
@@ -90,6 +90,7 @@ export function maybeConfirmSend() {
   let sent = false
   s.body.append(
     h('p', { class: 'sheet-message center' }, `${n}枚の写真`),
+    h('p', { class: 'footnote' }, '写真は公開されます。'),
     button(
       {
         class: 'primary',
@@ -114,7 +115,7 @@ export function openPending(p: Pending) {
   const s = openSheet({ label: '追加できなかった写真' })
   append(s.body, [
     h('p', { class: 'sheet-message', role: 'alert' }, p.error ?? `追加${FAIL}`),
-    p.sealed
+    p.ready
       ? button({ class: 'primary', onclick: () => (s.close(), void retry(p)) }, 'もう一度試す')
       : null,
     button({ class: 'secondary destructive', onclick: () => (s.close(), drop(p)) }, '取り消す'),
@@ -126,14 +127,14 @@ export function openPending(p: Pending) {
 export function openAddPhotos(a: Album) {
   const s = openSheet({ title: '写真を追加' })
   s.body.append(
-    button({ class: 'primary', onclick: () => (s.close(), pickFiles(a.pk)) }, 'この端末から選ぶ'),
+    button({ class: 'primary', onclick: () => (s.close(), pickFiles(a.id)) }, 'この端末から選ぶ'),
     button(
       {
         class: 'secondary',
-        disabled: !libraryItems().length,
+        disabled: !libraryView().length,
         onclick: () => {
           s.close()
-          libraryPicker('写真を追加', (items) => act(() => addToAlbum(a, items), `追加${FAIL}`))
+          libraryPicker('写真を追加', (items) => addPhotos(items, a.id))
         },
       },
       'ライブラリから選ぶ',
@@ -153,10 +154,10 @@ export function libraryPicker(title: string, onDone: (items: Item[]) => void) {
     ok,
   )
   const s = openSheet({ head, label: title, class: 'tall' })
-  const items = libraryItems().slice().reverse()
+  const items = libraryView().reverse()
   const grid = h('div', { class: 'grid picker', style: '--cols: 4' })
   for (const it of items) {
-    const img = h('img', { alt: '', decoding: 'async' })
+    const img = h('img', { alt: '', decoding: 'async', loading: 'lazy', referrerpolicy: 'no-referrer' })
     const cell = button({ class: 'cell', 'aria-pressed': 'false', 'aria-label': '写真' }, img, h('span', { class: 'check', 'aria-hidden': 'true' }, icon('check')))
     void thumbUrl(it.photo).then((u) => ((img.src = u), cell.classList.add('ready')), () => {})
     cell.addEventListener('click', () => {
@@ -180,14 +181,16 @@ export function libraryPicker(title: string, onDone: (items: Item[]) => void) {
 export function openAlbumPicker(items: Item[], done: () => void) {
   const s = openSheet({ title: '共有アルバムに追加' })
   const list = h('div', { class: 'group' })
-  for (const a of visibleAlbums())
+  for (const a of visibleAlbums().filter((x) => x.coord))
     list.append(
       button(
         {
           class: 'row album-row',
           onclick: () => {
             s.close()
-            void act(() => addToAlbum(a, items), `追加${FAIL}`).then((ok) => ok && done())
+            done()
+            addPhotos(items, a.id)
+            location.hash = `#/a/${a.id}`
           },
         },
         cover(a, 'small'),
@@ -205,7 +208,7 @@ export function openAlbumPicker(items: Item[], done: () => void) {
 export function cover(a: Album, size: 'small' | 'tile' = 'tile'): HTMLElement {
   const items = albumItems(a)
   const last = items[items.length - 1]
-  const el = h('span', { class: `cover ${size}${last ? '' : ' empty'}` }, last ? h('img', { alt: '', decoding: 'async' }) : icon('photo'))
+  const el = h('span', { class: `cover ${size}${last ? '' : ' empty'}` }, last ? h('img', { alt: '', decoding: 'async', referrerpolicy: 'no-referrer' }) : icon('photo'))
   if (last) void thumbUrl(last.photo).then((u) => ((el.querySelector('img') as HTMLImageElement).src = u), () => {})
   return el
 }
@@ -241,7 +244,7 @@ export function newAlbumSheet(initial: Item[] = [], done?: () => void) {
     const first = photos[0]
     if (first) {
       coverEl.classList.remove('empty')
-      const img = h('img', { alt: '', decoding: 'async' })
+      const img = h('img', { alt: '', decoding: 'async', referrerpolicy: 'no-referrer' })
       replaceChildren(coverEl, img)
       void thumbUrl(first.photo).then((u) => (img.src = u), () => {})
     }
@@ -255,7 +258,7 @@ export function newAlbumSheet(initial: Item[] = [], done?: () => void) {
     button(
       {
         class: 'pill',
-        disabled: !libraryItems().length,
+        disabled: !libraryView().length,
         onclick: () =>
           libraryPicker('写真を追加', (items) => {
             photos = items
@@ -270,7 +273,7 @@ export function newAlbumSheet(initial: Item[] = [], done?: () => void) {
       h('span', { class: 'row-text' }, h('span', { class: 'row-label' }, '共有オプション'), peopleSub),
       icon('chevron'),
     ),
-    h('p', { class: 'footnote' }, '写真は暗号化され、招待した人だけが開けます。'),
+    h('p', { class: 'footnote' }, 'アルバムと写真は公開されます。'),
     error,
   )
 
@@ -282,12 +285,11 @@ export function newAlbumSheet(initial: Item[] = [], done?: () => void) {
     prime()
     void (async () => {
       try {
-        const { album, unreached } = await createAlbum(n, people)
-        if (photos.length) await addToAlbum(album, photos)
+        const album = await createAlbum(n, people)
         s.close()
         done?.()
-        location.hash = `#/a/${album.pk}`
-        if (unreached.length) errorSheet(`${unreached.map(nameOf).join('、')}さんに、参加の知らせを届けられませんでした。`)
+        location.hash = `#/a/${album.id}`
+        if (photos.length) addPhotos(photos, album.id)
       } catch (e) {
         ok.disabled = false
         if (!isUserCancel(e)) error.textContent = `作成${FAIL}`
@@ -396,12 +398,14 @@ export function peoplePicker(initial: string[], onDone: (people: string[]) => vo
 
 export function openMembers(a: Album) {
   const me = state.me!
+  // 招待状のアルバムの人は「招待状」で変える。前の暗号化したアルバムは、もう変えない
+  const editable = !!a.coord && !isInvitationAlbum({ coord: a.coord })
   const owner = a.owner === me
   const s = openSheet({ title: albumName(a) || '共有アルバム', class: 'grouped' })
   const list = h('div', { class: 'group' })
   // 持ち主には、外せるように全員を出す
   for (const pk of membersOf(a).filter((p) => owner || !isBlocked(p))) {
-    const removable = owner && pk !== me
+    const removable = editable && owner && pk !== me
     list.append(
       h(
         'div',
@@ -419,7 +423,7 @@ export function openMembers(a: Album) {
                 class: 'text-button destructive',
                 onclick: () =>
                   confirmAction(
-                    'この人の写真は表示されなくなり、新しく追加することもできなくなります。アルバムの鍵は相手の手元に残ります。',
+                    'この人の写真は、アルバムに出なくなります。公開された写真は、相手のサーバーに残ります。',
                     'アルバムから外す',
                     () => void act(() => removeMember(a, pk)),
                     true,
@@ -432,8 +436,9 @@ export function openMembers(a: Album) {
     )
   }
   s.body.append(list)
+  if (a.coord && !editable) return
 
-  if (owner) {
+  if (owner && editable) {
     const rename = h('input', { class: 'field capsule', value: albumName(a), 'aria-label': '共有アルバム名', maxlength: 80, enterkeyhint: 'done' }) as HTMLInputElement
     rename.addEventListener('change', () => {
       const v = rename.value.trim()
@@ -448,16 +453,7 @@ export function openMembers(a: Album) {
             s.close()
             peoplePicker(
               [],
-              (people) =>
-                void (async () => {
-                  prime()
-                  try {
-                    const unreached = await addMembers(a, people)
-                    if (unreached.length) errorSheet(`${unreached.map(nameOf).join('、')}さんに、参加の知らせを届けられませんでした。`)
-                  } catch (e) {
-                    if (!isUserCancel(e)) errorSheet(`保存${FAIL}`)
-                  }
-                })(),
+              (people) => void act(() => addMembers(a, people)),
               '人を追加',
               '追加',
             )
@@ -465,6 +461,10 @@ export function openMembers(a: Album) {
         },
         '人を追加',
       ),
+    )
+  }
+  if (owner) {
+    s.body.append(
       button(
         {
           class: 'secondary destructive',

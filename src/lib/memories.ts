@@ -1,4 +1,4 @@
-// メモリー：一年を振り返る。撮った（投稿した）日時と、お気に入りだけで選ぶ。写真の中身は読まない（pattern.memory）。
+// メモリー：一年を振り返る。足した（投稿した）日時と、お気に入りだけで選ぶ。写真の中身は読まない（pattern.memory）。
 // 端末の中だけで組み立てて、何も書かない・送らない。
 
 import type { Item } from './store'
@@ -19,7 +19,7 @@ export interface Memory {
 
 const yearOf = (i: Item) => new Date(i.photo.taken * 1000).getFullYear()
 const monthOf = (i: Item) => new Date(i.photo.taken * 1000).getMonth()
-const isFav = (i: Item) => i.scope === 'lib' && !!i.photo.fav
+const isFav = (i: Item) => !!i.photo.fav
 const byTime = (a: Item, b: Item) => a.photo.taken - b.photo.taken || a.photo.added - b.photo.added
 
 /** 同じ写真を2回投稿したものは、1枚にする（お気に入りのほうを残す）。 */

@@ -1,11 +1,5 @@
-// 写真のファイルの暗号化（flow.upload）。サーバーに置くのは、端末で暗号化したバイト列だけ。
-// 1枚ごとに新しい鍵（AES-256-GCM）と nonce を作る。鍵は、その写真の記録（NIP-44 で暗号化）の中にだけ入れる。
-
-export function toB64(bytes: Uint8Array): string {
-  let s = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-  return btoa(s)
-}
+// ファイルの SHA-256 と、前の暗号化した写真（AES-256-GCM）を開くところ（flow.upload）。
+// 鍵は、その写真の記録（NIP-44 で暗号化）の中にある。2026-12-26 からは、暗号化して送らない。
 
 export function fromB64(s: string): Uint8Array {
   const bin = atob(s)
@@ -25,26 +19,6 @@ export function fromHex(hex: string): Uint8Array {
 
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes as BufferSource)))
-}
-
-export interface Sealed {
-  /** 暗号化したバイト列（サーバーに置くもの） */
-  bytes: Uint8Array
-  /** 暗号化したバイト列の SHA-256（Blossom の名前） */
-  x: string
-  key: string
-  iv: string
-}
-
-/** 暗号化する。鍵と nonce は毎回新しく作る。 */
-export async function seal(plain: Uint8Array): Promise<Sealed> {
-  const raw = crypto.getRandomValues(new Uint8Array(32))
-  const iv = crypto.getRandomValues(new Uint8Array(12))
-  const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt'])
-  const bytes = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain as BufferSource))
-  const out = { bytes, x: await sha256Hex(bytes), key: toB64(raw), iv: toB64(iv) }
-  raw.fill(0)
-  return out
 }
 
 /** 復号する。鍵が違う・中身が書き換えられていれば、例外になる（GCM の検証）。 */

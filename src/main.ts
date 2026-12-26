@@ -8,6 +8,7 @@ import { unlock } from './lib/unlock'
 import {
   findItem,
   invitesCount,
+  canRemove,
   isPosted,
   itemsOf,
   libraryView,
@@ -18,8 +19,8 @@ import {
   start,
   state,
   subscribe,
-  trash,
   restore,
+  type FileItem,
   type Item,
   type LibItem,
   type SharedItem,
@@ -28,7 +29,7 @@ import { isUserCancel, nameOf, transition } from './ui/common'
 import { memoriesOf } from './lib/memories'
 import { collectionsScreen } from './ui/collections'
 import { memoryScreen } from './ui/memory'
-import { photosScreen, purgeAsk, removeAsk, shareItems } from './ui/photos'
+import { deleteAsk, photosScreen, purgeAsk, removeAsk, shareItems } from './ui/photos'
 import { act, confirmAction, maybeConfirmSend } from './ui/sheets'
 import { signinScreen } from './ui/signin'
 import { viewerScreen } from './ui/viewer'
@@ -48,8 +49,8 @@ function route(): Route {
   if (hash === '/fav') return { name: 'photos', scope: 'fav' }
   if (hash === '/trash') return { name: 'photos', scope: 'trash' }
   if ((m = /^\/m\/(\d{4})$/.exec(hash))) return { name: 'memory', year: Number(m[1]) }
-  if ((m = /^\/a\/([0-9a-f]{64})$/.exec(hash))) return { name: 'photos', scope: m[1]! }
-  if ((m = /^\/v\/(lib|fav|trash|[0-9a-f]{64})\/([0-9a-f]{32})$/.exec(hash))) return { name: 'viewer', scope: m[1]!, id: m[2]! }
+  if ((m = /^\/a\/([0-9a-f]{64}|naddr1[0-9a-z]+)$/.exec(hash))) return { name: 'photos', scope: m[1]! }
+  if ((m = /^\/v\/(lib|fav|trash|[0-9a-f]{64}|naddr1[0-9a-z]+)\/([0-9a-f]{32})$/.exec(hash))) return { name: 'viewer', scope: m[1]!, id: m[2]! }
   return { name: 'photos', scope: 'lib' }
 }
 
@@ -76,15 +77,18 @@ function viewer(scope: string, id: string): Screen {
   const v = viewerScreen(scope, items, id, back, {
     share: (i) => void shareItems([i]),
     favorite:
-      scope === 'lib' || scope === 'fav' ? (i) => void (!isPosted(i) && act(() => setFavorite(i as LibItem, !i.photo.fav))) : undefined,
+      scope === 'lib' || scope === 'fav' ? (i) => void (!isPosted(i) && act(() => setFavorite(i as LibItem | FileItem, !i.photo.fav))) : undefined,
     remove:
       scope === 'trash'
         ? (i) => void purgeAsk([i as LibItem])
         : album
           ? (i) => void removeAsk(album, [i as SharedItem])
-          : (i) =>
-              !isPosted(i) &&
-              confirmAction(null, '写真を削除', () => void act(() => trash([i as LibItem]), '削除できませんでした。もう一度お試しください。'), true),
+          : (i) => {
+              if (isPosted(i)) return
+              if (i.photo.src) void deleteAsk([i as FileItem])
+              else confirmAction(null, '写真を削除', () => void deleteAsk([i as LibItem]), true)
+            },
+    removable: album ? (i) => canRemove(i as SharedItem) : undefined,
     restore: scope === 'trash' ? (i) => void act(() => restore([i as LibItem])) : undefined,
     byline: album ? (i) => (i.author === state.me ? null : nameOf(i.author)) : (i) => (isPosted(i) ? '投稿' : null),
   })
@@ -186,7 +190,7 @@ function render(force = false) {
     next = memoryScreen(memory, '#/c', { share: (i) => void shareItems([i]) })
   } else if (r.name === 'collections') next = collectionsScreen(onSignOut)
   else {
-    if (r.scope.length === 64 && !state.albums.has(r.scope)) {
+    if (!['lib', 'fav', 'trash'].includes(r.scope) && !state.albums.has(r.scope)) {
       location.hash = '#/c'
       return
     }
