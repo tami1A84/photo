@@ -40,6 +40,14 @@ const photo = () => new File([new Uint8Array([1])], 'IMG_0001.HEIC', { type: 'im
 
 beforeEach(async () => {
   relay.length = sent.length = world.puts.length = world.deletes.length = 0
+  // 端末の保存は使わない（消すところだけ）
+  vi.stubGlobal('indexedDB', {
+    deleteDatabase: () => {
+      const req: { onsuccess?: () => void } = {}
+      queueMicrotask(() => req.onsuccess?.())
+      return req
+    },
+  })
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     if (init?.method === 'DELETE') return world.deletes.push(url), new Response('')
     const bytes = init!.body as Uint8Array
