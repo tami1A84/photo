@@ -26,9 +26,10 @@ describe('写真のサーバー（Blossom）', () => {
       if (url.startsWith('https://b.')) return new Response(JSON.stringify({ sha256: 'wrong' }))
       return new Response(JSON.stringify({ sha256: x }))
     })
-    expect(await upload(['https://a.example', 'https://b.example', 'https://c.example'], new Uint8Array([1]), x, 'Nostr x')).toBe('https://c.example')
+    const file = { bytes: new Uint8Array([1]), x, type: 'image/jpeg', auth: 'Nostr x' }
+    expect(await upload(['https://a.example', 'https://b.example', 'https://c.example'], [file])).toBe('https://c.example')
     expect(calls).toEqual(['https://a.example/upload', 'https://b.example/upload', 'https://c.example/upload'])
-    await expect(upload(['https://a.example'], new Uint8Array([1]), x, 'Nostr x')).rejects.toMatchObject({ code: 'type' })
+    await expect(upload(['https://a.example'], [file])).rejects.toMatchObject({ code: 'type' })
   })
   it('取ってきたものは、名前の SHA-256 と合うものだけ', async () => {
     const good = new Uint8Array([1, 2, 3])

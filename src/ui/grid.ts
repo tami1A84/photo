@@ -74,7 +74,7 @@ export function grid(opts: GridOptions): Grid {
       { class: 'cell', role: 'listitem', 'data-key': k, 'aria-label': dateLabel(item.photo.taken) },
       h('img', { alt: '', decoding: 'async', referrerpolicy: 'no-referrer' }),
       h('span', { class: 'check', 'aria-hidden': 'true' }, icon('check')),
-      item.scope === 'lib' && item.photo.fav ? h('span', { class: 'fav', 'aria-hidden': 'true' }, icon('heart')) : null,
+      item.photo.fav ? h('span', { class: 'fav', 'aria-hidden': 'true' }, icon('heart')) : null,
     )
     cell.addEventListener('click', () => {
       const it = byKey.get(k)
@@ -112,7 +112,7 @@ export function grid(opts: GridOptions): Grid {
       keep.add(k)
       const c = cellFor(it)
       const hasFav = !!c.querySelector('.fav')
-      const wantFav = it.scope === 'lib' && !!it.photo.fav
+      const wantFav = !!it.photo.fav
       if (hasFav !== wantFav) {
         if (wantFav) c.append(h('span', { class: 'fav', 'aria-hidden': 'true' }, icon('heart')))
         else c.querySelector('.fav')?.remove()

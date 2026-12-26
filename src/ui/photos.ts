@@ -5,7 +5,9 @@ import {
   albumItems,
   albumName,
   canRemove,
+  deleteItems,
   fileOf,
+  isFile,
   isPosted,
   itemsOf,
   pendingFor,
@@ -13,8 +15,8 @@ import {
   restore,
   removeFromAlbum,
   state,
-  trash,
   type Album,
+  type FileItem,
   type Item,
   type LibItem,
   type SharedItem,
@@ -50,8 +52,8 @@ export async function shareItems(items: Item[]) {
       }
   } catch (e) {
     if (isUserCancel(e)) return
-    // 投稿した写真のサーバーが取りに行くのを断るときは、写真の URL を渡す
-    if (items.every(isPosted) && navigator.share) {
+    // 公開の写真のサーバーが取りに行くのを断るときは、写真の URL を渡す
+    if (items.every((i) => i.photo.src) && navigator.share) {
       const urls = items.slice(0, 30).map((i) => i.photo.src!)
       try {
         await navigator.share(urls.length === 1 ? { url: urls[0]! } : { text: urls.join('\n') })
@@ -80,7 +82,8 @@ export function photosScreen(scope: Scope) {
   const items = () => itemsOf(scope)
   const target = scope === 'lib' || album ? scope : null
   const add = () => {
-    if (album) openAddPhotos(album)
+    if (album && !album.coord) errorSheet('暗号化した前の共有アルバムには、写真を足せません。')
+    else if (album) openAddPhotos(album)
     else pickFiles('lib')
   }
 
@@ -91,7 +94,7 @@ export function photosScreen(scope: Scope) {
 
   function renderHeader() {
     const list = items()
-    const sig = JSON.stringify([titleOf(scope), list.length, selecting, album?.pk ?? null])
+    const sig = JSON.stringify([titleOf(scope), list.length, selecting, album?.id ?? null])
     if (sig === headerSig) return
     headerSig = sig
     const right: (HTMLElement | null)[] = []
@@ -152,7 +155,7 @@ export function photosScreen(scope: Scope) {
             label: 'アルバムから外す',
             icon: 'trash',
             destructive: true,
-            disabled: !chosen().every((i) => canRemove(album, i as SharedItem)),
+            disabled: !chosen().every((i) => canRemove(i as SharedItem)),
             onclick: () => void removeAsk(album, chosen() as SharedItem[]).then((ok) => ok && endSelect()),
           },
         ]),
@@ -161,14 +164,14 @@ export function photosScreen(scope: Scope) {
       bottomSlot.replaceChildren(
         selectionBar(n, [
           { label: '共有', icon: 'share', onclick: () => void shareItems(chosen()) },
-          // 投稿した写真は、アルバムに入れない・ここから消さない（読むだけ）
-          { label: '共有アルバムに追加', icon: 'album', disabled: chosen().some(isPosted), onclick: () => openAlbumPicker(chosen(), endSelect) },
+          { label: '共有アルバムに追加', icon: 'album', onclick: () => openAlbumPicker(chosen(), endSelect) },
           {
             label: '削除',
             icon: 'trash',
             destructive: true,
+            // 投稿した写真は、ここから消さない（「ポスト」か「リレー」で）
             disabled: chosen().some(isPosted),
-            onclick: () => void act(() => trash(chosen() as LibItem[]).then(endSelect), '削除できませんでした。もう一度お試しください。'),
+            onclick: () => void deleteAsk(chosen() as (LibItem | FileItem)[]).then((ok) => ok && endSelect()),
           },
         ]),
       )
@@ -195,12 +198,21 @@ export function photosScreen(scope: Scope) {
   }
 }
 
+const GONE = 'リレーから消し、写真のサーバーにも削除を依頼します。すでに受け取った人の手元からは消えないことがあります。'
+
+/** ライブラリから削除。公開した写真は、戻せないので確かめる。前の暗号化した写真だけなら「最近削除した項目」へ。 */
+export function deleteAsk(items: (LibItem | FileItem)[]): Promise<boolean> {
+  const go = () => act(() => deleteItems(items), '削除できませんでした。もう一度お試しください。')
+  if (!items.some(isFile)) return go()
+  return new Promise((resolve) => confirmAction(GONE, `${items.length}枚の写真を削除`, () => void go().then(resolve), true))
+}
+
 /** 完全に削除（最近削除した項目から）。 */
 export function purgeAsk(items: LibItem[]): Promise<boolean> {
   if (!items.length) return Promise.resolve(false)
   return new Promise((resolve) =>
     confirmAction(
-      'リレーから消し、写真のサーバーにも削除を依頼します。すでに受け取った人の手元からは消えないことがあります。',
+      GONE,
       `${items.length}枚の写真を削除`,
       () => void act(() => purge(items), '削除できませんでした。もう一度お試しください。').then(resolve),
       true,

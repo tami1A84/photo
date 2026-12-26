@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { state, type LibItem } from '../src/lib/store'
-import { newAlbum } from '../src/lib/album'
+import { state, type Album, type LibItem } from '../src/lib/store'
 import { photosScreen } from '../src/ui/photos'
 import { collectionsScreen } from '../src/ui/collections'
 import { newAlbumSheet } from '../src/ui/sheets'
@@ -21,6 +20,10 @@ function item(id: string, taken: number, extra: Partial<LibItem['photo']> = {}):
   }
 }
 
+function album(name: string, extra: Partial<Album> = {}): Album {
+  return { id: 'naddr1test', coord: `30006:${ME}:t`, owner: ME, def: { name, members: [], hidden: [] }, guests: [], checked: true, items: new Map(), ...extra }
+}
+
 beforeEach(() => {
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} })
   vi.stubGlobal('fetch', async () => new Response('', { status: 404 }))
@@ -28,6 +31,7 @@ beforeEach(() => {
   document.body.innerHTML = '<div id="app"></div>'
   state.me = ME
   state.lib.clear()
+  state.files.clear()
   state.posted.clear()
   state.albums.clear()
   state.invites.clear()
@@ -48,7 +52,7 @@ describe('画面の組み立て', () => {
     expect([...s.el.querySelectorAll('.tab')].map((t) => t.textContent)).toEqual(['ライブラリ', 'コレクション'])
   })
 
-  it('ライブラリ：Nostr に投稿した写真も日時の順に並び、選ぶと削除とアルバムは押せない', async () => {
+  it('ライブラリ：Nostr に投稿した写真も日時の順に並び、選ぶと削除は押せない', async () => {
     state.lib.set('1'.repeat(32), item('1'.repeat(32), 200))
     const pid = 'c'.repeat(32)
     const pref = { x: '', key: '', iv: '', type: 'image/jpeg', w: 1, h: 1, size: 0 }
@@ -72,13 +76,13 @@ describe('画面の組み立て', () => {
     ;(s.el.querySelector(`[data-key="posted/${pid}"]`) as HTMLElement).click()
     const action = (label: string) => s.el.querySelector(`.tabbar.selection [aria-label="${label}"]`) as HTMLButtonElement
     expect(action('共有').disabled).toBe(false)
-    expect(action('共有アルバムに追加').disabled).toBe(true)
+    expect(action('共有アルバムに追加').disabled).toBe(false)
     expect(action('削除').disabled).toBe(true)
   })
 
   it('コレクション：ピン留めと共有アルバム、新規のタイル', () => {
-    const a = newAlbum()
-    state.albums.set(a.pk, { pk: a.pk, keys: a, owner: ME, def: { name: '旅行', members: [], hidden: [] }, checked: true, items: new Map() })
+    const a = album('旅行')
+    state.albums.set(a.id, a)
     const s = collectionsScreen(() => {})
     const text = s.el.textContent ?? ''
     expect(text).toContain('ピン留め')
@@ -86,7 +90,7 @@ describe('画面の組み立て', () => {
     expect(text).toContain('最近削除した項目')
     expect(text).toContain('共有アルバム')
     expect(text).toContain('旅行')
-    expect(s.el.querySelector('a.tile.album')?.getAttribute('href')).toBe(`#/a/${a.pk}`)
+    expect(s.el.querySelector('a.tile.album')?.getAttribute('href')).toBe(`#/a/${a.id}`)
   })
 
   it('新規共有アルバム：名前を入れるまで作成を押せない', () => {
@@ -94,6 +98,7 @@ describe('画面の組み立て', () => {
     const dialog = document.querySelector('dialog')!
     expect(dialog.textContent).toContain('新規共有アルバム')
     expect(dialog.textContent).toContain('選択した人が参加できます')
+    expect(dialog.textContent).toContain('アルバムと写真は公開されます。')
     const ok = dialog.querySelector('[aria-label="作成"]') as HTMLButtonElement
     expect(ok.disabled).toBe(true)
     const name = dialog.querySelector('input') as HTMLInputElement
@@ -102,9 +107,37 @@ describe('画面の組み立て', () => {
     expect(ok.disabled).toBe(false)
   })
 
+  it('前の暗号化したアルバム：写真は足せない。退出はできて、人は変えられない', async () => {
+    const a = album('むかし', { id: 'e'.repeat(64), coord: undefined })
+    state.albums.set(a.id, a)
+    const s = photosScreen(a.id)
+    ;(s.el.querySelector('.tab-add') as HTMLButtonElement).click()
+    expect(document.querySelector('dialog')?.textContent).toContain('暗号化した前の共有アルバムには、写真を足せません。')
+    document.querySelector('dialog')!.remove()
+    const { openMembers } = await import('../src/ui/sheets')
+    openMembers(a)
+    const text = document.querySelector('dialog')!.textContent
+    expect(text).toContain('共有アルバムを削除')
+    expect(text).not.toContain('人を追加')
+  })
+
+  it('招待状のアルバム：メンバーは見るだけ', async () => {
+    const { openMembers } = await import('../src/ui/sheets')
+    openMembers(album('忘年会', { coord: `31923:${ME}:party` }))
+    expect(document.querySelector('dialog')!.querySelectorAll('.sheet-body button')).toHaveLength(0)
+  })
+
+  it('送る前の確認に、公開されることを出す', async () => {
+    const { maybeConfirmSend } = await import('../src/ui/sheets')
+    state.pending = [{ tmp: 't', target: 'lib', source: new File([], 'a'), status: 'waiting' }]
+    maybeConfirmSend()
+    expect(document.querySelector('dialog')?.textContent).toContain('写真は公開されます。')
+    state.pending = []
+  })
+
   it('人が書いた名前はテキストとして出す', () => {
-    const a = newAlbum()
-    state.albums.set(a.pk, { pk: a.pk, keys: a, owner: ME, def: { name: '<img src=x onerror=alert(1)>', members: [], hidden: [] }, checked: true, items: new Map() })
+    const a = album('<img src=x onerror=alert(1)>')
+    state.albums.set(a.id, a)
     const s = collectionsScreen(() => {})
     expect(s.el.querySelector('img[src="x"]')).toBeNull()
     expect(s.el.textContent).toContain('<img src=x onerror=alert(1)>')

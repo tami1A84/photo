@@ -45,7 +45,7 @@ materials:
 
 ### データ
 
-- 端末の保存は IndexedDB（鍵ごと）：受け取った記録と復号した中身、復号した並べる写真、参加の知らせ。表示を速くするためだけ。書き込みの元にしない。サインアウトで消す。
+- 端末の保存は IndexedDB（鍵ごと）：受け取った記録、前の暗号化した記録の復号した中身と、復号した並べる写真。表示を速くするためだけ。書き込みの元にしない。サインアウトで消す。
 - 起動のあと `navigator.storage.persist()` を頼む（消されにくくする）。
 - Service Worker がキャッシュするのは骨組みと、自分と連絡先の人のアイコンだけ（共通部品 `pictures`）。リレーとの通信と、投稿やアルバムの写真は入れない。
 - 参加の知らせの数を `navigator.setAppBadge()` で出す（使えるときだけ）。
@@ -53,7 +53,7 @@ materials:
 ### 配信
 
 - 置き場所は `photo.atwig.xyz`（Vercel。@twig の `foundation.newapps`）。
-- CSP：`connect-src 'self' wss: https:`（リレーと写真のサーバー）、`img-src 'self' data: blob: https:`（復号した写真は blob: の URL、自分と連絡先のプロフィールの写真は https:）。
+- CSP：`connect-src 'self' wss: https:`（リレーと写真のサーバー）、`img-src 'self' data: blob: https:`（公開の写真と、自分と連絡先のプロフィールの写真は https:、前の暗号化した写真は blob: の URL）。
 
 ## Never
 

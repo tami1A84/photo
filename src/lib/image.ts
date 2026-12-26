@@ -1,8 +1,6 @@
-// 写真を描き直す（flow.upload）。向きは絵に焼き込み、EXIF や位置情報は残さない。
+// 写真を描き直す（flow.upload）。向きは絵に焼き込み、EXIF（位置情報、撮った日時、機種）は残さない。
 // 送るのは2つ：見るための写真（長い辺 FULL_SIDE まで）と、並べるための小さな写真（短い辺 THUMB_SIDE）。
 // Safari は HEIC も読めるので、iPhone の写真をそのまま選べる。
-
-import { takenAt } from './exif'
 
 export const ACCEPT = 'image/*'
 /** 長い辺の上限。iPhone の写真（4032×3024）はそのまま。 */
@@ -24,8 +22,6 @@ export interface Picture {
 export interface Prepared {
   full: Picture
   thumb: Picture
-  /** 撮った日時（EXIF）。なければファイルの日時 */
-  taken: number
 }
 
 export class ImageError extends Error {
@@ -83,8 +79,6 @@ async function draw(img: HTMLImageElement, size: { w: number; h: number }, type:
 }
 
 export async function prepare(file: File): Promise<Prepared> {
-  const head = await file.slice(0, 256 * 1024).arrayBuffer().catch(() => null)
-  const exif = head ? takenAt(head) : null
   const img = await decode(file)
   try {
     const w = img.naturalWidth
@@ -92,10 +86,7 @@ export async function prepare(file: File): Promise<Prepared> {
     const fullType = file.type === 'image/png' ? 'image/png' : 'image/jpeg'
     const full = await draw(img, fitFull(w, h), fullType, FULL_QUALITY)
     const thumb = await draw(img, fitThumb(w, h), 'image/jpeg', THUMB_QUALITY)
-    const now = Math.floor(Date.now() / 1000)
-    const fileTime = file.lastModified ? Math.floor(file.lastModified / 1000) : now
-    const taken = exif && exif > 0 && exif <= now + 86400 ? exif : Math.min(fileTime, now)
-    return { full, thumb, taken }
+    return { full, thumb }
   } finally {
     URL.revokeObjectURL(img.src)
   }
