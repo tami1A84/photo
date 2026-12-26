@@ -1,0 +1,236 @@
+/* パソコンの画面（foundation.desktop）。ぜんぶをこの media の中に書き、マウスやトラックパッドで使う画面にだけ効かせる。
+   iPhone と iPad には当たらない。色・角丸・余白・時間は、app.css と同じく tokens.css の名前だけで書く。
+   html の data-desk が付いているあいだは、左に行き先の列（.side）、右に写真 */
+
+@media (hover: hover) and (pointer: fine) {
+  html {
+    /* シートを開いたとき、スクロールバーの分だけ横にずれないように */
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    scrollbar-color: var(--label-tertiary) transparent;
+  }
+
+  /* ── 重ねたとき・選んでいるとき：薄い面だけで示す ── */
+
+  .side-item:hover,
+  .menu-item:hover,
+  .action:not(:disabled):hover,
+  .fold:hover,
+  .round.quiet:hover,
+  .text-button:not(:disabled):hover {
+    background: var(--glass-on);
+  }
+
+  .text-button:hover,
+  .round.quiet:hover {
+    border-radius: var(--radius-control);
+  }
+
+  .side-item[aria-current],
+  .copy-row:hover,
+  button.row:hover,
+  .secondary:not(:disabled):hover,
+  .pill:not(:disabled):hover {
+    background: var(--surface-pressed);
+  }
+
+  .primary:not(:disabled, .destructive):hover {
+    background: var(--tint-pressed);
+  }
+
+  .glass-button:not(:disabled, .dark):hover {
+    background: var(--surface-pressed);
+  }
+
+  .glass-button.dark:hover {
+    background: color-mix(in srgb, var(--viewer-glass), var(--viewer-label) 12%);
+  }
+
+  .cell:hover img,
+  a.tile:hover img {
+    opacity: 0.88;
+  }
+
+  .tile.new:hover {
+    background: var(--fill-quiet);
+  }
+
+  .v-action:hover,
+  .v-step:hover {
+    background: var(--viewer-pressed);
+  }
+
+  .cell:focus-visible,
+  .side-item:focus-visible {
+    outline-offset: calc(var(--focus-width) * -1);
+  }
+
+  /* 押しても、縮めない。面だけで応える */
+  .glass-button:active,
+  .tab-add:active,
+  .tile:active {
+    transform: none;
+  }
+
+  /* ── シート：下からではなく、画面の中央に出す ── */
+
+  dialog.sheet {
+    inset: 0;
+    width: min(var(--dialog), calc(100% - 2 * var(--gap-lg)));
+    height: fit-content;
+    max-height: calc(100dvh - 2 * var(--gap-lg));
+    margin: auto;
+    border-radius: var(--radius-surface);
+  }
+
+  dialog.sheet.tall {
+    min-height: min(calc(var(--dialog) * 1.2), calc(100dvh - 2 * var(--gap-lg)));
+  }
+
+  /* 出るときは、動かさずに、濃くなるだけ */
+  @starting-style {
+    dialog.sheet[open] {
+      transform: none;
+    }
+  }
+
+  /* ── 行き先の列 ── */
+
+  .side {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    width: var(--pane-side);
+    padding: var(--gap-sm);
+    overflow-y: auto;
+    border-right: var(--hairline) solid var(--separator);
+    background: var(--bg-side);
+    scrollbar-width: none;
+  }
+
+  .side-item {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--gap-md);
+    min-height: var(--hit-min);
+    padding: 0 var(--gap-md);
+    border-radius: var(--radius-tile);
+  }
+
+  .side-item span {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .side-title {
+    padding: var(--gap-lg) var(--gap-md) var(--gap-xs);
+    color: var(--label-secondary);
+    font: var(--text-label);
+  }
+
+  .side + #app {
+    margin-left: var(--pane-side);
+  }
+
+  /* 行き先が左に見えているので、「コレクション」へ戻るボタンは要らない（Esc はそのまま効く） */
+  html[data-desk] .large-header .back {
+    display: none;
+  }
+
+  /* ── 操作は上に集める ── */
+
+  /* タブは左の列が受け持つ。「＋」は、見出しの右の端へ */
+  html[data-desk] .tabbar .tabs {
+    display: none;
+  }
+
+  html[data-desk] .tabbar {
+    inset: 0 0 auto auto;
+    max-width: none;
+    margin: 0;
+    padding: var(--gap-sm) var(--inset-page) 0 0;
+  }
+
+  html[data-desk] .tab-add {
+    width: var(--glass-size);
+    height: var(--glass-size);
+  }
+
+  html[data-desk] #app:has(.tab-add) .header-right {
+    margin-right: calc(var(--glass-size) + var(--gap-sm));
+  }
+
+  /* 選んでいるときの操作は、見出しと同じ高さの真ん中へ */
+  html[data-desk] .tabbar.selection {
+    inset: 0 0 auto var(--pane-side);
+    padding: calc(var(--gap-sm) - (var(--tabbar) - var(--glass-size)) / 2) 0 0;
+  }
+
+  html[data-desk] .tabbar .actions {
+    gap: var(--gap-sm);
+    padding: 0 var(--gap-sm);
+  }
+
+  html[data-desk] .unlock {
+    left: calc(50% + var(--pane-side) / 2);
+    bottom: var(--gap-xl);
+  }
+
+  /* ── 写真とコレクション ── */
+
+  html[data-desk] .photos {
+    padding-bottom: var(--gap-xl);
+  }
+
+  /* 幅に合わせて列を増やす */
+  html[data-desk] .grid {
+    grid-template-columns: repeat(auto-fill, minmax(calc(var(--cell) / var(--cols, 3)), 1fr));
+    max-width: none;
+  }
+
+  html[data-desk] .collections {
+    max-width: none;
+    padding-bottom: var(--gap-xl);
+  }
+
+  /* マウスでは横に払えないので、棚は折り返して、ぜんぶ見せる */
+  html[data-desk] .shelf {
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+
+  /* ── 写真を見る画面：両端に、前後のボタン ── */
+
+  .v-step {
+    position: absolute;
+    top: 50%;
+    display: grid;
+    place-items: center;
+    width: var(--tabbar);
+    height: var(--tabbar);
+    transform: translateY(-50%);
+    border-radius: var(--radius-control);
+    background: var(--viewer-glass);
+    color: var(--viewer-label);
+  }
+
+  .v-step.prev {
+    left: var(--inset-page);
+  }
+
+  .v-step.next {
+    right: var(--inset-page);
+  }
+
+  .v-step[hidden],
+  .viewer.bare .v-step {
+    display: none;
+  }
+}

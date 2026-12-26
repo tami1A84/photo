@@ -1,6 +1,7 @@
 // 上部の見出しと、下に浮かぶタブ（foundation.layout、pattern.library）。ガラスは浮いて押せるものだけ。
 
 import { button, h } from '../lib/dom'
+import { tip } from '../lib/desk'
 import { icon } from '../lib/icons'
 
 /** 大きな見出し（左）と、その下の小さな一行、右に丸いガラスのボタン。写真の上に重なる。 */
@@ -25,7 +26,7 @@ export function largeHeader(opts: {
 
 export function glassButton(label: string, onclick: () => void, iconName?: string, extra = '') {
   return iconName
-    ? button({ class: `glass-button round ${extra}`.trim(), 'aria-label': label, onclick }, icon(iconName))
+    ? button({ class: `glass-button round ${extra}`.trim(), 'aria-label': label, title: label, onclick }, icon(iconName))
     : button({ class: `glass-button capsule ${extra}`.trim(), onclick }, label)
 }
 
@@ -42,7 +43,7 @@ export function tabbar(current: 'lib' | 'collections', onAdd: () => void) {
     'nav',
     { class: 'tabbar', 'aria-label': '写真' },
     h('div', { class: 'glass-capsule tabs' }, tab('lib', '#/', 'ライブラリ', 'library'), tab('collections', '#/c', 'コレクション', 'collections')),
-    button({ class: 'glass-button tab-add', 'aria-label': '写真を追加', onclick: onAdd }, icon('plus')),
+    button({ class: 'glass-button tab-add', 'aria-label': '写真を追加', title: tip('写真を追加', 'N'), onclick: onAdd }, icon('plus')),
   )
 }
 
@@ -59,6 +60,7 @@ export function selectionBar(count: number, actions: { label: string; icon: stri
           {
             class: `action${a.destructive ? ' destructive' : ''}`,
             'aria-label': a.label,
+            title: a.label,
             disabled: a.disabled || !count,
             onclick: a.onclick,
           },

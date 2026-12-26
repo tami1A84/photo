@@ -1,9 +1,12 @@
 // 起動と画面の切り替え。画面は hash で開ける（#/、#/c、#/fav、#/trash、#/a/<アルバム>、#/v/<場所>/<写真>、#/m/<年>）。
 
 import './app.css'
+import './desktop.css'
 import { button, h, replaceChildren } from './lib/dom'
 import { currentPubkey, signOut } from './lib/keys'
 import { followKeyboard } from './lib/keyboard'
+import { deskMode, onDeskChange } from './lib/desk'
+import { startShortcuts } from './lib/shortcuts'
 import { unlock } from './lib/unlock'
 import {
   findItem,
@@ -31,6 +34,7 @@ import { collectionsScreen } from './ui/collections'
 import { memoryScreen } from './ui/memory'
 import { deleteAsk, photosScreen, purgeAsk, removeAsk, shareItems } from './ui/photos'
 import { act, confirmAction, maybeConfirmSend } from './ui/sheets'
+import { sideNav } from './ui/side'
 import { signinScreen } from './ui/signin'
 import { viewerScreen } from './ui/viewer'
 
@@ -135,9 +139,27 @@ function dropBase() {
   base = null
 }
 
+// パソコンでは、左に行き先を並べる（foundation.desktop）。写真を見る画面とメモリーは、その上にも重なる
+const side = sideNav()
+
+function placeSide(r: Route | null) {
+  const root = document.documentElement
+  if (!r || deskMode() === 'one') {
+    side.el.remove()
+    delete root.dataset.desk
+    return
+  }
+  root.dataset.desk = 'two'
+  const full = r.name === 'viewer' || r.name === 'memory'
+  side.el.inert = full
+  if (!full || !side.el.isConnected) side.update(r.name === 'photos' || r.name === 'viewer' ? backOf(r.scope) : '#/c')
+  if (!side.el.isConnected) app.before(side.el)
+}
+
 function render(force = false) {
   if (!state.me) return
   const r = route()
+  placeSide(r)
   const key = r.name === 'viewer' ? `viewer:${r.scope}` : location.hash || '#/'
   if (!force && screen && key === screenKey) {
     screen.update?.()
@@ -224,6 +246,7 @@ async function onSignOut() {
   confirmAction(null, 'サインアウト', () => {
     const me = state.me
     signOut()
+    placeSide(null)
     dropBase()
     screen = null
     screenKey = ''
@@ -301,6 +324,13 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 }
 
 followKeyboard()
+
+onDeskChange(() => placeSide(state.me ? route() : null))
+startShortcuts({
+  // 写真を見る画面とメモリーのキー（← → Esc など）は、その画面が受け持つ
+  back: () => (isFull(screenKey) ? null : app.querySelector<HTMLElement>('.large-header .back')),
+  create: () => (isFull(screenKey) ? null : app.querySelector<HTMLElement>('.tab-add')),
+})
 
 // 未処理の失敗は、Face ID を閉じたもの以外は黙って捨てない（画面には各操作が1文で出す）
 window.addEventListener('unhandledrejection', (e) => {
