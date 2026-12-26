@@ -2,6 +2,7 @@
 // 2本の指でつまむと拡大（Safari の GestureEvent）、2回たたくと拡大と元の大きさを行き来する。1回たたくとバーを隠す。
 
 import { button, h } from '../lib/dom'
+import { isDesktop, tip } from '../lib/desk'
 import { icon } from '../lib/icons'
 import { fullUrl, thumbUrl, type Item } from '../lib/store'
 
@@ -25,20 +26,20 @@ export function viewerScreen(scope: string, items: Item[], startId: string, back
   const top = h(
     'header',
     { class: 'v-top' },
-    h('a', { class: 'glass-button round dark', href: backHref, 'aria-label': '戻る' }, icon('back')),
+    h('a', { class: 'glass-button round dark', href: backHref, 'aria-label': '戻る', title: tip('戻る', 'Esc') }, icon('back')),
     h('div', { class: 'v-title' }, title, sub),
     h('span'),
   )
   // Nostr に投稿した写真は、見る・共有するだけ（お気に入り・削除・復元は出さない）
   const readOnly = (i: Item | undefined) => i?.scope === 'posted'
   const fav = actions.favorite
-    ? button({ class: 'v-action', 'aria-label': 'お気に入り', onclick: () => actions.favorite!(items[index]!) }, icon('heart'))
+    ? button({ class: 'v-action', 'aria-label': 'お気に入り', title: 'お気に入り', onclick: () => actions.favorite!(items[index]!) }, icon('heart'))
     : null
   const restoreBtn = actions.restore
-    ? button({ class: 'v-action', 'aria-label': '復元', onclick: () => actions.restore!(items[index]!) }, icon('restore'))
+    ? button({ class: 'v-action', 'aria-label': '復元', title: '復元', onclick: () => actions.restore!(items[index]!) }, icon('restore'))
     : null
   const removeBtn = actions.remove
-    ? button({ class: 'v-action', 'aria-label': '削除', onclick: () => actions.remove!(items[index]!) }, icon('trash'))
+    ? button({ class: 'v-action', 'aria-label': '削除', title: '削除', onclick: () => actions.remove!(items[index]!) }, icon('trash'))
     : null
   const bottom = h(
     'nav',
@@ -46,7 +47,7 @@ export function viewerScreen(scope: string, items: Item[], startId: string, back
     h(
       'div',
       { class: 'glass-capsule dark v-actions' },
-      button({ class: 'v-action', 'aria-label': '共有', onclick: () => actions.share(items[index]!) }, icon('share')),
+      button({ class: 'v-action', 'aria-label': '共有', title: '共有', onclick: () => actions.share(items[index]!) }, icon('share')),
       fav,
       restoreBtn,
       removeBtn,
@@ -57,13 +58,20 @@ export function viewerScreen(scope: string, items: Item[], startId: string, back
   const slides = items.map((item) => slide(item))
   track.append(...slides)
 
-  const root = h('div', { class: 'viewer', role: 'dialog', 'aria-label': '写真' }, track, top, bottom)
+  const step = (delta: 1 | -1) => track.scrollBy({ left: delta * track.clientWidth, behavior: 'smooth' })
+  // マウスでは横に払えないので、パソコンだけ、両端に前後のボタンを置く（foundation.desktop）
+  const prevBtn = isDesktop() ? button({ class: 'v-step prev', 'aria-label': '前の写真', title: tip('前の写真', '←'), onclick: () => step(-1) }, icon('back')) : null
+  const nextBtn = isDesktop() ? button({ class: 'v-step next', 'aria-label': '次の写真', title: tip('次の写真', '→'), onclick: () => step(1) }, icon('chevron')) : null
+
+  const root = h('div', { class: 'viewer', role: 'dialog', 'aria-label': '写真' }, track, prevBtn, nextBtn, top, bottom)
 
   function sync() {
     const item = items[index]
     if (!item) return
     const d = new Date(item.photo.taken * 1000)
     title.textContent = when.format(d)
+    if (prevBtn) prevBtn.hidden = index === 0
+    if (nextBtn) nextBtn.hidden = index === items.length - 1
     const by = actions.byline?.(item)
     sub.textContent = by ? `${time.format(d)}・${by}` : time.format(d)
     for (const b of [fav, restoreBtn, removeBtn]) if (b) b.hidden = readOnly(item)
@@ -185,8 +193,9 @@ export function viewerScreen(scope: string, items: Item[], startId: string, back
 
   // 矢印のキー（Mac）
   const onKey = (e: KeyboardEvent) => {
-    if (e.key === 'ArrowRight') track.scrollBy({ left: track.clientWidth, behavior: 'smooth' })
-    else if (e.key === 'ArrowLeft') track.scrollBy({ left: -track.clientWidth, behavior: 'smooth' })
+    if (document.querySelector('dialog[open]')) return
+    if (e.key === 'ArrowRight') step(1)
+    else if (e.key === 'ArrowLeft') step(-1)
     else if (e.key === 'Escape') location.hash = backHref
   }
   document.addEventListener('keydown', onKey)

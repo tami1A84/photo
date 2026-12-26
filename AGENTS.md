@@ -24,3 +24,4 @@ npx @design-intelligence/ghost pull <当てはまるID…>
   共有アルバムの読み書き `src/lib/albums.ts` は「ゴースト」と同じ文です。
   共通部品のコピー（`src/lib/keys.ts`・`src/lib/dom.ts`・`src/lib/keyboard.ts`・`src/lib/format.ts`・`src/ui/signin.ts`・`src/ui/common.ts`）を直すときは、同じ部品を持つアプリのコピーも同じに直してください。
 - ガイドに書かれていない、鍵・署名・書き込む種類と書き込み先・写真のサーバー・新しい画面に関わる判断は、実装する前に人間に確認してください。
+- パソコン（マウスとキーボード）での画面は `.ghost/foundation.desktop.md`。9つのアプリで同じ決まり（前半）と、このアプリの分け方（最後の節）がある。左に行き先の列を並べ（`src/ui/side.ts`、`src/main.ts` の `placeSide`）、キーは `src/lib/shortcuts.ts`。スタイルは `src/desktop.css` だけに書き、ぜんぶを `(hover: hover) and (pointer: fine)` の中に入れる。iPhone の画面は変えない（オーナーの依頼、2026-12-26）。

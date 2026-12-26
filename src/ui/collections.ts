@@ -111,7 +111,7 @@ export function collectionsScreen(onSignOut: () => void) {
       root,
       largeHeader({
         title: 'コレクション',
-        right: [button({ class: 'glass-button round me', 'aria-label': '自分', onclick: () => accountSheet(onSignOut) }, avatar(me))],
+        right: [button({ class: 'glass-button round me', 'aria-label': '自分', title: '自分', onclick: () => accountSheet(onSignOut) }, avatar(me))],
       }),
       invites.length ? section('invites', '参加の知らせ', null, h('div', { class: 'group invites' }, ...invites.map(inviteRow))) : null,
       memories.length ? section('memories', 'メモリー', null, shelf(...memories.map(memoryCard))) : null,
