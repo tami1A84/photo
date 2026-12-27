@@ -29,6 +29,7 @@ import {
   resolvePerson,
   retry,
   state,
+  subscribe,
   thumbUrl,
   visibleAlbums,
   waitingCount,
@@ -142,10 +143,15 @@ export function openAddPhotos(a: Album) {
   )
 }
 
-/** ライブラリから選ぶシート。✓ を押すと onDone（押した処理の中で）。 */
-export function libraryPicker(title: string, onDone: (items: Item[]) => void) {
-  const picked = new Set<string>()
-  const ok = button({ class: 'glass-button round', 'aria-label': '完了', disabled: true }, icon('check'))
+/**
+ * ライブラリから選ぶシート。✓ を押すと onDone（押した処理の中で）。initial は、前に選んだ写真（選んだまま開く）。
+ * 公開の写真はリレーから届くので、開いているあいだに届いた写真も並べる。
+ * 写真はシートの中で見えそうになったときに読む（loading="lazy" は、スクロールするシートの中で Safari が読まないことがある）。
+ */
+export function libraryPicker(title: string, onDone: (items: Item[]) => void, initial: Item[] = []) {
+  const keyOf = (i: Item) => `${i.scope}/${i.id}`
+  const picked = new Set(initial.map(keyOf))
+  const ok = button({ class: 'glass-button round', 'aria-label': '完了', disabled: !picked.size }, icon('check'))
   const head = h(
     'div',
     { class: 'sheet-head' },
@@ -154,27 +160,78 @@ export function libraryPicker(title: string, onDone: (items: Item[]) => void) {
     ok,
   )
   const s = openSheet({ head, label: title, class: 'tall' })
-  const items = libraryView().reverse()
-  const grid = h('div', { class: 'grid picker', style: '--cols: 4' })
-  for (const it of items) {
-    const img = h('img', { alt: '', decoding: 'async', loading: 'lazy', referrerpolicy: 'no-referrer' })
-    const cell = button({ class: 'cell', 'aria-pressed': 'false', 'aria-label': '写真' }, img, h('span', { class: 'check', 'aria-hidden': 'true' }, icon('check')))
-    void thumbUrl(it.photo).then((u) => ((img.src = u), cell.classList.add('ready')), () => {})
+  const grid = h('div', { class: 'grid picker selecting', style: '--cols: 4', role: 'list' })
+  const empty = h('p', { class: 'footnote center' }, 'ライブラリに写真がありません。')
+  const cells = new Map<string, HTMLElement>()
+  const byKey = new Map<string, Item>()
+  const io = new IntersectionObserver(
+    (entries) => {
+      for (const en of entries) {
+        if (!en.isIntersecting) continue
+        const cell = en.target as HTMLElement
+        io.unobserve(cell)
+        const it = byKey.get(cell.dataset.key!)
+        if (!it) continue
+        const img = cell.querySelector('img')!
+        void thumbUrl(it.photo).then(
+          (u) => {
+            img.src = u
+            img.decode?.().then(() => cell.classList.add('ready'), () => cell.classList.add('ready'))
+          },
+          () => cell.classList.add('missing'),
+        )
+      }
+    },
+    { root: s.dialog, rootMargin: '400px 0px' },
+  )
+
+  function cellFor(it: Item): HTMLElement {
+    const k = keyOf(it)
+    let cell = cells.get(k)
+    if (cell) return cell
+    cell = button(
+      { class: 'cell', role: 'listitem', 'data-key': k, 'aria-pressed': String(picked.has(k)), 'aria-label': '写真' },
+      h('img', { alt: '', decoding: 'async', referrerpolicy: 'no-referrer' }),
+      h('span', { class: 'check', 'aria-hidden': 'true' }, icon('check')),
+    )
     cell.addEventListener('click', () => {
-      if (picked.has(it.id)) picked.delete(it.id)
-      else picked.add(it.id)
-      cell.setAttribute('aria-pressed', String(picked.has(it.id)))
+      if (picked.has(k)) picked.delete(k)
+      else picked.add(k)
+      cell!.setAttribute('aria-pressed', String(picked.has(k)))
       ok.disabled = !picked.size
     })
-    grid.append(cell)
+    cells.set(k, cell)
+    io.observe(cell)
+    return cell
   }
-  grid.classList.add('selecting')
+
+  // 新しい写真が上
+  const items = () => libraryView().reverse()
+  function render() {
+    const list = items()
+    byKey.clear()
+    for (const it of list) byKey.set(keyOf(it), it)
+    const nodes = list.map(cellFor)
+    const same = nodes.length === grid.children.length && nodes.every((n, i) => grid.children[i] === n)
+    if (!same) grid.replaceChildren(...nodes)
+    empty.hidden = list.length > 0
+  }
+  render()
+  const off = subscribe(render)
+  void s.closed.then(() => {
+    off()
+    io.disconnect()
+  })
+
   ok.addEventListener('click', () => {
-    const chosen = items.filter((i) => picked.has(i.id)).reverse()
+    // 選んだ順ではなく、ライブラリの順（古いものから）
+    const chosen = items()
+      .filter((i) => picked.has(keyOf(i)))
+      .reverse()
     s.close()
     onDone(chosen)
   })
-  s.body.append(grid)
+  s.body.append(grid, empty)
 }
 
 /** 選んだ写真を、どの共有アルバムに入れるか。 */
@@ -218,12 +275,16 @@ export function cover(a: Album, size: 'small' | 'tile' = 'tile'): HTMLElement {
 export function newAlbumSheet(initial: Item[] = [], done?: () => void) {
   let photos = initial.slice()
   let people: string[] = []
+  let saving = false
+  // 開いたらすぐ名前を打てるように（押した処理の中で開くので、iPhone でもキーボードが出る）
   const name = h('input', {
     class: 'field capsule',
     placeholder: '共有アルバム名',
     'aria-label': '共有アルバム名',
     maxlength: 80,
+    autocomplete: 'off',
     enterkeyhint: 'done',
+    autofocus: true,
   }) as HTMLInputElement
   const ok = button({ class: 'glass-button round', 'aria-label': '作成', disabled: true }, icon('check'))
   const head = h(
@@ -234,54 +295,76 @@ export function newAlbumSheet(initial: Item[] = [], done?: () => void) {
     ok,
   )
   const s = openSheet({ head, label: '新規共有アルバム', class: 'grouped tall' })
-  const coverEl = h('div', { class: 'cover hero empty' }, icon('photo'))
+  const coverEl = h('div', { class: 'cover hero empty' })
+  const photosLabel = h('span')
+  const pickPhotos = button({ class: 'pill' }, photosLabel)
   const peopleSub = h('span', { class: 'row-sub' })
+  const peopleRow = button(
+    { class: 'group-row' },
+    h('span', { class: 'row-text' }, h('span', { class: 'row-label' }, '共有オプション'), peopleSub),
+    icon('chevron'),
+  )
   const error = h('p', { class: 'sheet-error', role: 'alert' })
 
+  let coverOf: string | null = null
   const sync = () => {
-    ok.disabled = !name.value.trim()
+    ok.disabled = saving || !name.value.trim()
+    for (const el of [name, pickPhotos, peopleRow]) el.toggleAttribute('disabled', saving)
+    ok.classList.toggle('busy', saving)
+    ok.setAttribute('aria-label', saving ? '作成しています' : '作成')
+    photosLabel.textContent = photos.length ? `${photos.length}枚の写真` : '写真を追加'
     peopleSub.textContent = people.length ? people.map((p) => nameOf(p)).join('、') : '選択した人が参加できます'
+    // 表紙は、選んだ写真の1枚目。選び直したら替え、なくなったら空に戻す
     const first = photos[0]
-    if (first) {
-      coverEl.classList.remove('empty')
-      const img = h('img', { alt: '', decoding: 'async', referrerpolicy: 'no-referrer' })
-      replaceChildren(coverEl, img)
-      void thumbUrl(first.photo).then((u) => (img.src = u), () => {})
-    }
+    const key = first ? `${first.scope}/${first.id}` : ''
+    if (key === coverOf) return
+    coverOf = key
+    coverEl.classList.toggle('empty', !first)
+    if (!first) return void replaceChildren(coverEl, icon('photo'))
+    const img = h('img', { alt: '', decoding: 'async', referrerpolicy: 'no-referrer' })
+    replaceChildren(coverEl, img)
+    void thumbUrl(first.photo).then((u) => (img.src = u), () => {})
   }
-  name.addEventListener('input', sync)
-
-  const body = h(
-    'div',
-    { class: 'new-album' },
-    coverEl,
-    button(
-      {
-        class: 'pill',
-        disabled: !libraryView().length,
-        onclick: () =>
-          libraryPicker('写真を追加', (items) => {
-            photos = items
-            sync()
-          }),
-      },
+  name.addEventListener('input', () => ((error.textContent = ''), sync()))
+  // 「完了」でキーボードを閉じる（写真と人を選べるように）
+  name.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault()
+      name.blur()
+    }
+  })
+  pickPhotos.addEventListener('click', () =>
+    libraryPicker(
       '写真を追加',
+      (items) => {
+        photos = items
+        sync()
+      },
+      photos,
     ),
-    name,
-    button(
-      { class: 'group-row', onclick: () => peoplePicker(people, (next) => ((people = next), sync())) },
-      h('span', { class: 'row-text' }, h('span', { class: 'row-label' }, '共有オプション'), peopleSub),
-      icon('chevron'),
+  )
+  peopleRow.addEventListener('click', () => peoplePicker(people, (next) => ((people = next), sync())))
+
+  s.body.append(
+    h(
+      'div',
+      { class: 'new-album' },
+      coverEl,
+      pickPhotos,
+      name,
+      peopleRow,
+      h('p', { class: 'footnote' }, 'アルバムと写真は公開されます。'),
+      error,
     ),
-    h('p', { class: 'footnote' }, 'アルバムと写真は公開されます。'),
-    error,
   )
 
   ok.addEventListener('click', () => {
     const n = name.value.trim()
-    if (!n) return
+    if (!n || saving) return
     error.textContent = ''
-    ok.disabled = true
+    name.blur()
+    saving = true
+    sync()
     prime()
     void (async () => {
       try {
@@ -289,16 +372,19 @@ export function newAlbumSheet(initial: Item[] = [], done?: () => void) {
         s.close()
         done?.()
         location.hash = `#/a/${album.id}`
-        if (photos.length) addPhotos(photos, album.id)
+        // 作成を押したので、選んだ写真は確認を出さずに送る（この画面に「公開されます」と出している）
+        if (photos.length) addPhotos(photos, album.id, true)
       } catch (e) {
-        ok.disabled = false
+        saving = false
+        sync()
         if (!isUserCancel(e)) error.textContent = `作成${FAIL}`
       }
     })()
   })
 
-  s.body.append(body)
   sync()
+  // showModal は先頭のボタンに焦点を置くので、名前の欄へ移す
+  name.focus()
 }
 
 // ── 人を選ぶ ─────────────────────────

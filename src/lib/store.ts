@@ -159,6 +159,8 @@ export interface Pending {
   ready?: { full: Shot; thumb: Shot } | { known: PhotoFile }
   /** 署名済み（やり直すときに使う）。記録は、受け付けたサーバーごと */
   signed?: { at: number; auths: string[]; records: Map<string, Event> }
+  /** 送ってよいと押してあるもの（アルバムを作るときに選んだ写真、「追加」を押した写真）。確認のシートを出さない */
+  confirmed?: boolean
 }
 
 export interface Relays {
@@ -1018,9 +1020,11 @@ let preparing = 0
 const prepQueue: Pending[] = []
 
 /** 選んだ写真を送る用意をする（鍵は要らない）。終わったら、確認の「追加」を待つ。target は 'lib' かアルバムの id。 */
-export function addPhotos(list: (File | Item)[], target: string) {
+/** confirmed：もう送ってよいと押してある（アルバムを作るときに選んだ写真）。用意ができたら、確認を出さずに送る。 */
+export function addPhotos(list: (File | Item)[], target: string, confirmed = false) {
   for (const source of list) {
     const p: Pending = { tmp: randomId(), target, source, status: 'preparing' }
+    if (confirmed) p.confirmed = true
     state.pending.push(p)
     prepQueue.push(p)
   }
@@ -1070,6 +1074,7 @@ async function runPrep() {
         preparing--
         emit()
         void runPrep()
+        if (p.confirmed && p.status === 'waiting') void sendNow()
       }
     })()
   }
@@ -1077,17 +1082,18 @@ async function runPrep() {
 
 /** 送るのを待っている写真（「追加」を押すまで、何も外へ出さない）。 */
 export function waitingCount(): number {
-  return state.pending.filter((p) => p.status === 'waiting').length
+  return state.pending.filter((p) => p.status === 'waiting' && !p.confirmed).length
 }
 
 /** 「追加」を押した処理の中で呼ぶ。 */
 export function confirmSend(): Promise<void> {
   void unlock().catch(() => {})
+  for (const p of state.pending) if (p.status === 'waiting') p.confirmed = true
   return sendNow()
 }
 
 export function cancelWaiting() {
-  for (const p of state.pending.filter((x) => x.status === 'waiting')) drop(p)
+  for (const p of state.pending.filter((x) => x.status === 'waiting' && !x.confirmed)) drop(p)
   emit()
 }
 
@@ -1105,7 +1111,7 @@ async function sendNow() {
   sending = true
   try {
     // 先に、まとめて署名する（キャッシュの60秒のあいだに）
-    const batch = state.pending.filter((p) => p.status === 'waiting' && p.ready)
+    const batch = state.pending.filter((p) => p.status === 'waiting' && p.ready && p.confirmed)
     // 選んだ順に並ぶように、1秒ずつずらす
     let at = now() - batch.length
     for (const p of batch) {
@@ -1114,8 +1120,10 @@ async function sendNow() {
         p.status = 'sending'
       } catch (e) {
         if (isUserCancel(e)) {
+          // Face ID を閉じた：送らずに待ち、確認のシートで「追加」を押せるようにする（押した処理の中でなら Face ID が出る）
+          for (const q of batch) if (q.status === 'waiting') delete q.confirmed
           emit()
-          return // そのまま待つ（もう一度「追加」を押せる）
+          return
         }
         p.status = 'failed'
         p.error = '写真を追加できませんでした。もう一度お試しください。'
@@ -1134,6 +1142,8 @@ async function sendNow() {
     sending = false
     emit()
   }
+  // 送っているあいだに用意ができたもの
+  if (state.pending.some((p) => p.status === 'waiting' && p.ready && p.confirmed)) void sendNow()
 }
 
 async function signPending(p: Pending, at: number) {
@@ -1179,6 +1189,7 @@ export function retry(p: Pending): Promise<void> {
   void unlock().catch(() => {})
   return (async () => {
     if (!p.ready) return drop(p)
+    p.confirmed = true
     if (!p.signed || p.signed.at < now() - 60 * 60) {
       p.status = 'waiting'
       emit()

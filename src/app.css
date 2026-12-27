@@ -1087,6 +1087,23 @@ button.row:active {
   min-width: var(--hit-min);
   height: var(--hit-min);
 }
+/* 作成しているあいだ：押したボタンを、ゆっくり明滅させる（ほかの言葉は出さない） */
+.sheet-head .glass-button.round.busy {
+  background: var(--tint);
+  color: var(--label-on-tint);
+  animation: busy var(--dur-crossfade) var(--ease) infinite alternate;
+}
+@keyframes busy {
+  to {
+    opacity: 0.4;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sheet-head .glass-button.round.busy {
+    animation: none;
+    opacity: 0.6;
+  }
+}
 .sheet-head .glass-button.round:not(:disabled):last-child {
   background: var(--tint);
   color: var(--label-on-tint);
