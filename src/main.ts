@@ -162,7 +162,8 @@ function placeSide(r: Route | null) {
 
 /** 共有リンクのアルバムが届くまでの画面。届いたら、アルバムの画面に作り直す。 */
 function waitScreen(id: string, coord: string): Screen {
-  const el = h('main', { class: 'photos' }, largeHeader({ title: '共有アルバム', back: { href: '#/c', label: 'コレクション' }, overPhotos: true }))
+  const back = state.me ? { href: '#/c', label: 'コレクション' } : undefined
+  const el = h('main', { class: 'photos' }, largeHeader({ title: '共有アルバム', back, overPhotos: true }))
   let gone = false
   return {
     el,
@@ -172,16 +173,42 @@ function waitScreen(id: string, coord: string): Screen {
       else if (!visiting(coord)) {
         gone = true
         errorSheet('共有アルバムを開けませんでした。もう一度お試しください。')
-        location.hash = '#/c'
+        location.hash = state.me ? '#/c' : '#/'
       }
     },
   }
 }
 
+/**
+ * サインインしていないとき：共有リンクのアルバムと、その写真を見る画面だけ。ほかの場所と、
+ * 「サインイン」を押したあと（履歴に印を付ける。戻ればアルバムへ）は、初回の画面。
+ */
+const isLinkRoute = (r: Route) => (r.name === 'photos' || r.name === 'viewer') && !!readLink(r.scope)
+// 共有リンクの画面の「サインイン」（src/ui/photos.ts）
+window.addEventListener('photo:signin', () => {
+  if (state.me) return
+  history.pushState({ ...(history.state ?? {}), signin: true }, '', location.href)
+  render(true)
+})
+
+function showSignin() {
+  if (document.body.dataset.screen === 'signin' && app.querySelector('main.signin')) return
+  placeSide(null)
+  dropBase()
+  screen?.destroy?.()
+  screen = null
+  screenKey = ''
+  signinScreen(begin)
+}
+
+window.addEventListener('popstate', () => {
+  if (!state.me) render(true)
+})
+
 function render(force = false) {
-  if (!state.me) return
   const r = route()
-  placeSide(r)
+  if (!state.me && (history.state?.signin === true || !isLinkRoute(r))) return showSignin()
+  placeSide(state.me ? r : null)
   const key = r.name === 'viewer' ? `viewer:${r.scope}` : location.hash || '#/'
   if (!force && screen && key === screenKey) {
     screen.update?.()
@@ -372,5 +399,5 @@ const me = currentPubkey()
 if (me) begin(me)
 else {
   replaceChildren(app, h('div'))
-  signinScreen(begin)
+  render(true)
 }

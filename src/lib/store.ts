@@ -410,12 +410,13 @@ function take(events: Event[]) {
   }
   if (!fresh) return
   arrange()
-  void db.put('meta', 'public', [...received.values()])
+  // 端末に覚えるのは、サインインしている人の保存にだけ
+  if (state.me) void db.put('meta', 'public', [...received.values()])
 }
 
 function arrange() {
-  const me = state.me
-  if (!me) return
+  // サインインしていないときは、共有リンクで開いたアルバムだけ（自分のものは何もない）
+  const me = state.me ?? ''
   const shelf = shelfOf(received.values(), me)
   state.files.clear()
   for (const p of shelf.library) {
