@@ -631,7 +631,8 @@ export function accountSheet(onSignOut: () => void) {
   s.body.append(
     h('div', { class: 'group' }, idRow),
     servers,
-    backup,
+    // 隠した入り口から入っているときは、この端末に鍵がない
+    ...(backupCurrent() ? [backup] : []),
     button({ class: 'secondary', onclick: () => (s.close(), onSignOut()) }, 'サインアウト'),
   )
 }

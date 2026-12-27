@@ -7,15 +7,19 @@ import { matchFilter } from 'nostr-tools'
 
 const sk = generateSecretKey()
 const ME = getPublicKey(sk)
-const world = vi.hoisted(() => ({ relay: [] as unknown[], sent: [] as unknown[], puts: [] as { url: string; type: string; body: string }[], deletes: [] as string[] }))
+const world = vi.hoisted(() => ({ relay: [] as unknown[], sent: [] as unknown[], puts: [] as { url: string; type: string; body: string }[], deletes: [] as string[], signs: 0, other: false }))
 const relay = world.relay as Event[]
 const sent = world.sent as Event[]
 
 vi.mock('../src/lib/keys', () => ({
   currentPubkey: () => ME,
-  sign: async (t: EventTemplate) => finalizeEvent(t, sk),
+  sign: async (t: EventTemplate) => (world.signs++, finalizeEvent(t, sk)),
   openOwn: async (s: string) => s,
   keys: { nip44Encrypt: async (_: string, t: string) => t, nip44Decrypt: async (_: string, t: string) => t },
+}))
+vi.mock('../src/lib/signer', async (orig) => ({
+  ...(await orig<typeof import('../src/lib/signer')>()),
+  otherPubkey: () => (world.other ? ME : null),
 }))
 vi.mock('../src/lib/relays', async (orig) => {
   const read = async (_: string[], f: Filter) => relay.filter((e) => matchFilter(f, e))
@@ -58,6 +62,8 @@ beforeEach(async () => {
   await store.signOutAndForget(ME)
   state.me = ME
   state.servers = ['https://s.example']
+  world.signs = 0
+  world.other = false
 })
 
 describe('ライブラリに足す', () => {
@@ -72,6 +78,17 @@ describe('ライブラリに足す', () => {
     expect(JSON.stringify(sent)).not.toContain('IMG_0001')
     const [item] = store.libraryView()
     expect(item).toMatchObject({ scope: 'file', photo: { src: expect.stringMatching(/^https:\/\/s\.example\/[0-9a-f]{64}\.jpg$/) } })
+    expect(state.pending).toEqual([])
+  })
+  it('拡張機能か署名アプリで入っているとき：サーバーが2つあっても、署名を頼むのは1枚につき3回', async () => {
+    world.other = true
+    state.servers = ['https://s.example', 'https://t.example']
+    store.addPhotos([photo()], 'lib')
+    await vi.waitFor(() => expect(store.waitingCount()).toBe(1))
+    await store.confirmSend()
+    expect(world.signs).toBe(3)
+    expect(sent.map((e) => e.kind)).toEqual([1063])
+    expect(store.libraryView()).toHaveLength(1)
     expect(state.pending).toEqual([])
   })
   it('お気に入りと、削除（記録とファイル）', async () => {

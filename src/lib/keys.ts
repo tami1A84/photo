@@ -1,9 +1,10 @@
 // 鍵はパスキーが守る（flow.signin）。方式は @twig の家族と同じ Nosskey（共通部品のコピー、foundation.family）。
 // 秘密鍵をアプリのコードへ取り出さない。署名は NosskeyManager に任せる。
 
-import { NosskeyManager, type NostrKeyInfo } from 'nosskey-sdk'
+import type { NostrKeyInfo } from 'nosskey-sdk'
 import type { Event, EventTemplate } from 'nostr-tools'
 import { verifyEvent } from 'nostr-tools/pure'
+import { Keys, otherPubkey } from './signer'
 
 /** 家族のパスキーの rpId（オーナーの決定、2026-12-21）。*.atwig.xyz なら atwig.xyz。 */
 export const FAMILY_RP_ID = 'atwig.xyz'
@@ -29,16 +30,20 @@ export function passkeyHostAllowed(host = location.hostname): boolean {
   return PASSKEY_HOSTS.includes(host)
 }
 
-export const keys = new NosskeyManager({
-  cacheOptions: { enabled: true, timeoutMs: 60 * 1000 },
-  storageOptions: { enabled: true },
-  prfOptions: {
-    rpId: rpIdFor(location.hostname),
-    userVerification: 'required',
-    residentKey: 'required',
-    requireResidentKey: true,
+/** 鍵を使う口。隠した入り口（signer.ts）から入っているときは、拡張機能か署名アプリに頼む。kinds は、このアプリが署名する種類。 */
+export const keys = new Keys(
+  {
+    cacheOptions: { enabled: true, timeoutMs: 60 * 1000 },
+    storageOptions: { enabled: true },
+    prfOptions: {
+      rpId: rpIdFor(location.hostname),
+      userVerification: 'required',
+      residentKey: 'required',
+      requireResidentKey: true,
+    },
   },
-})
+  { name: '写真', kinds: [5, 7, 1063, 24242, 30006, 30078] },
+)
 
 /**
  * 起動時の確認は getClientCapabilities()。isPrfSupported() は使わない。
@@ -62,7 +67,7 @@ export async function passkeysUsable(): Promise<boolean> {
 }
 
 export function currentPubkey(): string | null {
-  return keys.getCurrentKeyInfo()?.pubkey ?? null
+  return otherPubkey() ?? keys.getCurrentKeyInfo()?.pubkey ?? null
 }
 
 /** 自分宛てに暗号化したものを開いているあいだの目印。Face ID は一度に1つしか出せないので、署名はその終わりを待つ。 */
@@ -83,7 +88,7 @@ export async function openOwn(payload: string): Promise<string> {
 
 /** 署名（Face IDで確認）。作者が自分の鍵と違えば受け取らない。 */
 export async function sign(template: EventTemplate): Promise<Event> {
-  if (opening) await opening
+  if (opening && !otherPubkey()) await opening
   const me = currentPubkey()
   if (!me) throw new Error('no key')
   const signed = (await keys.signEvent({ ...template, pubkey: me })) as Event

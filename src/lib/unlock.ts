@@ -3,6 +3,7 @@
 // 押す前に鍵が要ったときは、次に画面に触れたとき（pointerup）にやり直す。
 
 import { currentPubkey, keys } from './keys'
+import { otherPubkey } from './signer'
 
 let unlocking: Promise<void> | null = null
 let running: Promise<void> | null = null
@@ -11,6 +12,7 @@ let running: Promise<void> | null = null
 export function unlock(): Promise<void> {
   const me = currentPubkey()
   if (!me) return Promise.reject(new Error('no key'))
+  if (otherPubkey()) return Promise.resolve()
   // 進んでいる確認があれば、それを待つ（Safari は2つ目の確認で1つ目を取り消してしまう）
   if (running) return running
   running = keys.nip44Encrypt(me, 'unlock').then(() => markWarm())
@@ -75,6 +77,7 @@ let warmUntil = 0
 export function markWarm() {
   warmUntil = Date.now() + 50_000
 }
+/** 隠した入り口（signer.ts）から入っているときは、先に開けておく鍵がない。頼むたびに、拡張機能か署名アプリが確かめる。 */
 export function isWarm(): boolean {
-  return Date.now() < warmUntil
+  return !!otherPubkey() || Date.now() < warmUntil
 }

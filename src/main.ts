@@ -7,6 +7,7 @@ import { currentPubkey, signOut } from './lib/keys'
 import { followKeyboard } from './lib/keyboard'
 import { deskMode, onDeskChange } from './lib/desk'
 import { startShortcuts } from './lib/shortcuts'
+import { otherPubkey } from './lib/signer'
 import { unlock } from './lib/unlock'
 import {
   findItem,
@@ -39,6 +40,7 @@ import { memoryScreen } from './ui/memory'
 import { deleteAsk, photosScreen, purgeAsk, removeAsk, shareItems } from './ui/photos'
 import { act, confirmAction, maybeConfirmSend } from './ui/sheets'
 import { sideNav } from './ui/side'
+import { followSigner } from './ui/other-signin'
 import { signinScreen } from './ui/signin'
 import { viewerScreen } from './ui/viewer'
 
@@ -296,7 +298,7 @@ function lockPill() {
     return
   }
   if (pill?.isConnected) return
-  pill = button({ class: 'glass-button capsule unlock', onclick: () => void unlock().catch(() => {}) }, 'Face IDで開く')
+  pill = button({ class: 'glass-button capsule unlock', onclick: () => void unlock().catch(() => {}) }, otherPubkey() ? '前の写真を開く' : 'Face IDで開く')
   app.append(pill)
 }
 
@@ -382,6 +384,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 }
 
 followKeyboard()
+followSigner()
 
 onDeskChange(() => placeSide(state.me ? route() : null))
 startShortcuts({
