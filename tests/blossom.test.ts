@@ -41,4 +41,21 @@ describe('写真のサーバー（Blossom）', () => {
     await expect(fetchBlob(['https://bad.example'], x)).rejects.toThrow()
     expect(UploadError).toBeTypeOf('function')
   })
+
+  it('つながっているのに断られたときは、電波ではなくサーバーの名前で伝える', async () => {
+    const { uploadErrorText } = await import('../src/lib/blossom')
+    const blocked = async () => {
+      throw new TypeError('Failed to fetch')
+    }
+    const orig = globalThis.fetch
+    globalThis.fetch = blocked as typeof fetch
+    try {
+      const e = await upload(['https://a.example', 'https://b.example'], [{ bytes: new Uint8Array([1]), x: 'a'.repeat(64), type: 'image/jpeg', auth: 'Nostr x' }]).catch((e) => e)
+      expect(e).toMatchObject({ code: 'network', server: 'b.example' })
+      expect(uploadErrorText(e, true)).toBe('写真のサーバー（b.example）とやりとりできませんでした。')
+      expect(uploadErrorText(e, false)).toBe('写真を送れませんでした。電波を確かめて、もう一度お試しください。')
+    } finally {
+      globalThis.fetch = orig
+    }
+  })
 })

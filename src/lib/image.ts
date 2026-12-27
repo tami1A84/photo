@@ -1,6 +1,6 @@
 // 写真を描き直す（flow.upload）。向きは絵に焼き込み、EXIF（位置情報、撮った日時、機種）は残さない。
 // 送るのは2つ：見るための写真（長い辺 FULL_SIDE まで）と、並べるための小さな写真（短い辺 THUMB_SIDE）。
-// Safari は HEIC も読めるので、iPhone の写真をそのまま選べる。
+// Safari は HEIC も読めるので、iPhone の写真をそのまま選べる。ほかのブラウザで読めない HEIC は、形式の名前を出して伝える。
 
 export const ACCEPT = 'image/*'
 /** 長い辺の上限。iPhone の写真（4032×3024）はそのまま。 */
@@ -25,10 +25,19 @@ export interface Prepared {
 }
 
 export class ImageError extends Error {
-  constructor() {
-    super('read')
+  /** heic：HEIC の写真で、このブラウザが読めない（Safari のほかは、たいてい読めない） */
+  constructor(readonly code: 'read' | 'heic' = 'read') {
+    super(code)
     this.name = 'ImageError'
   }
+}
+
+/** HEIC・HEIF の写真か（種類、名前、ファイルの頭の ftyp のどれか）。 */
+export async function isHeic(file: Blob & { name?: string }): Promise<boolean> {
+  if (/^image\/hei[cf](-sequence)?$/i.test(file.type) || /\.hei[cf]$/i.test(file.name ?? '')) return true
+  const head = new Uint8Array(await file.slice(0, 12).arrayBuffer())
+  const box = String.fromCharCode(...head.slice(4, 12))
+  return /^ftyp(heic|heix|hevc|hevx|heim|heis|mif1|msf1)$/.test(box)
 }
 
 /** 描き直す大きさ。長い辺と面積の上限に収める（拡大はしない）。 */
@@ -79,7 +88,9 @@ async function draw(img: HTMLImageElement, size: { w: number; h: number }, type:
 }
 
 export async function prepare(file: File): Promise<Prepared> {
-  const img = await decode(file)
+  const img = await decode(file).catch(async (e) => {
+    throw (await isHeic(file).catch(() => false)) ? new ImageError('heic') : e
+  })
   try {
     const w = img.naturalWidth
     const h = img.naturalHeight

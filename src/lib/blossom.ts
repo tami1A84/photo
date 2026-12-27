@@ -17,7 +17,11 @@ const MAX_BYTES = 64 * 1024 * 1024
 export type UploadCode = 'auth' | 'payment' | 'refused' | 'size' | 'busy' | 'type' | 'network' | 'failed'
 
 export class UploadError extends Error {
-  constructor(readonly code: UploadCode) {
+  /** server：つながらなかった写真のサーバー（network のとき） */
+  constructor(
+    readonly code: UploadCode,
+    readonly server = '',
+  ) {
     super(code)
     this.name = 'UploadError'
   }
@@ -80,7 +84,8 @@ async function request(url: string, init: RequestInit): Promise<Response> {
   try {
     return await fetch(url, { ...init, referrerPolicy: 'no-referrer', credentials: 'omit', cache: 'no-store' })
   } catch {
-    throw new UploadError('network')
+    // fetch が断られた：電波がないか、サーバーの返事をブラウザが断った（CORS など。理由はページから見えない）
+    throw new UploadError('network', new URL(url).host)
   }
 }
 
@@ -156,6 +161,9 @@ const TEXT: Record<UploadCode, string> = {
   failed: '写真を追加できませんでした。もう一度お試しください。',
 }
 
-export function uploadErrorText(e: unknown): string {
-  return e instanceof UploadError ? TEXT[e.code] : TEXT.failed
+export function uploadErrorText(e: unknown, online = typeof navigator === 'undefined' || navigator.onLine): string {
+  if (!(e instanceof UploadError)) return TEXT.failed
+  // つながっているのに断られたときは、電波ではなく、そのサーバーとのやりとり
+  if (e.code === 'network' && online && e.server) return `写真のサーバー（${e.server}）とやりとりできませんでした。`
+  return TEXT[e.code]
 }

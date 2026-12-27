@@ -14,7 +14,7 @@ import { AGGREGATORS, FALLBACK, publish, query, queryAll } from './relays'
 import { contactsOf, isValid, newestOf, profileOf, relayList, type Profile } from './nostr'
 import { ensureKey, isWarm, markWarm, selfDecrypt, selfEncrypt, onNextTouch, unlock } from './unlock'
 import { open, randomId, sha256Hex } from './crypto'
-import { prepare, type Picture } from './image'
+import { ImageError, prepare, type Picture } from './image'
 import {
   authTemplate,
   authorization,
@@ -1087,9 +1087,12 @@ async function runPrep() {
         if ('known' in ready) p.thumbUrl = ready.known.thumb ?? ready.known.url
         else p.thumbUrl = URL.createObjectURL(new Blob([ready.thumb.bytes as BlobPart], { type: ready.thumb.type }))
         p.status = 'waiting'
-      } catch {
+      } catch (e) {
         p.status = 'failed'
-        p.error = 'この写真は読めませんでした。'
+        p.error =
+          e instanceof ImageError && e.code === 'heic'
+            ? 'HEICの写真は、このブラウザでは読めません。'
+            : 'この写真は読めませんでした。'
       } finally {
         preparing--
         emit()
