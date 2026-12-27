@@ -110,15 +110,19 @@ async function putBlob(server: string, { bytes, x, type, auth }: Outgoing): Prom
 /** 並びの先頭から送り、すべてを受け付けたサーバーを返す。どこも受け付けなければ最後の理由。 */
 export async function upload(servers: string[], files: Outgoing[]): Promise<string> {
   let last = new UploadError('failed')
+  // やりとりできなかったサーバーは、最後の1つだけでなく、すべて名前を出す
+  const unreachable: string[] = []
   for (const s of servers) {
     try {
       for (const f of files) await putBlob(s, f)
       return s
     } catch (e) {
       last = e instanceof UploadError ? e : new UploadError('failed')
+      if (last.code === 'network' && last.server) unreachable.push(last.server)
       if (last.code === 'auth') break
     }
   }
+  if (last.code === 'network' && unreachable.length > 1) throw new UploadError('network', [...new Set(unreachable)].join('、'))
   throw last
 }
 

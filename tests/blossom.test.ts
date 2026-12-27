@@ -51,8 +51,8 @@ describe('写真のサーバー（Blossom）', () => {
     globalThis.fetch = blocked as typeof fetch
     try {
       const e = await upload(['https://a.example', 'https://b.example'], [{ bytes: new Uint8Array([1]), x: 'a'.repeat(64), type: 'image/jpeg', auth: 'Nostr x' }]).catch((e) => e)
-      expect(e).toMatchObject({ code: 'network', server: 'b.example' })
-      expect(uploadErrorText(e, true)).toBe('写真のサーバー（b.example）とやりとりできませんでした。')
+      expect(e).toMatchObject({ code: 'network', server: 'a.example、b.example' })
+      expect(uploadErrorText(e, true)).toBe('写真のサーバー（a.example、b.example）とやりとりできませんでした。')
       expect(uploadErrorText(e, false)).toBe('写真を送れませんでした。電波を確かめて、もう一度お試しください。')
     } finally {
       globalThis.fetch = orig
