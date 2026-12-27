@@ -57,6 +57,18 @@ export function serversOrDefault(listed: string[]): string[] {
   return listed.length ? listed.slice(0, MAX_SERVERS) : [...DEFAULT_SERVERS]
 }
 
+/**
+ * 送る順：ご自身の一覧（なければ規定）のあとに、まだ入っていない規定のサーバー。
+ * 一覧のサーバーがみな答えなくても、写真を足せるように（一覧そのものは書き換えない）。
+ */
+export function uploadOrder(listed: string[]): string[] {
+  return [...new Set([...serversOrDefault(listed), ...DEFAULT_SERVERS])]
+}
+
+/** この起動で、つながらなかったサーバー。次の写真からは後ろに回す（1枚ごとに待たないように）。 */
+const down = new Set<string>()
+export const forgetDown = () => down.clear()
+
 export function authTemplate(verb: 'upload' | 'delete', hashes: string[], now = Math.floor(Date.now() / 1000)): EventTemplate {
   return {
     kind: AUTH_KIND,
@@ -118,12 +130,15 @@ export async function upload(servers: string[], files: Outgoing[]): Promise<stri
   let last = new UploadError('failed')
   // やりとりできなかったサーバーは、最後の1つだけでなく、すべて名前を出す
   const unreachable: string[] = []
-  for (const s of servers) {
+  const order = [...servers.filter((s) => !down.has(s)), ...servers.filter((s) => down.has(s))]
+  for (const s of order) {
     try {
       for (const f of files) await putBlob(s, f)
+      down.delete(s)
       return s
     } catch (e) {
       last = e instanceof UploadError ? e : new UploadError('failed')
+      if (last.code === 'network') down.add(s)
       if (last.code === 'network' && last.server) unreachable.push(last.server)
     }
   }

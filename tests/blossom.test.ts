@@ -74,4 +74,31 @@ describe('写真のサーバー（Blossom）', () => {
       globalThis.fetch = orig
     }
   })
+
+  it('送る順：ご自身の一覧のあとに規定のサーバー。答えなかったサーバーは、次の写真から後ろへ', async () => {
+    const { uploadOrder, DEFAULT_SERVERS, forgetDown } = await import('../src/lib/blossom')
+    forgetDown()
+    expect(uploadOrder([])).toEqual(DEFAULT_SERVERS)
+    expect(uploadOrder(['https://dead.example'])).toEqual(['https://dead.example', ...DEFAULT_SERVERS])
+    expect(uploadOrder([DEFAULT_SERVERS[1]!])).toEqual([DEFAULT_SERVERS[1], DEFAULT_SERVERS[0]])
+    const tried: string[] = []
+    const orig = globalThis.fetch
+    globalThis.fetch = (async (url: string) => {
+      tried.push(new URL(url).host)
+      if (url.startsWith('https://dead.example')) throw new TypeError('Failed to fetch')
+      return new Response(JSON.stringify({ sha256: 'a'.repeat(64) }))
+    }) as typeof fetch
+    try {
+      const f = [{ bytes: new Uint8Array([1]), x: 'a'.repeat(64), type: 'image/jpeg', auth: 'Nostr x' }]
+      const order = uploadOrder(['https://dead.example'])
+      expect(await upload(order, f)).toBe(DEFAULT_SERVERS[0])
+      expect(tried).toEqual(['dead.example', 'blossom.band'])
+      tried.length = 0
+      expect(await upload(order, f)).toBe(DEFAULT_SERVERS[0])
+      expect(tried).toEqual(['blossom.band'])
+    } finally {
+      globalThis.fetch = orig
+      forgetDown()
+    }
+  })
 })

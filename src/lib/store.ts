@@ -24,6 +24,7 @@ import {
   fetchBlob,
   serversOf,
   serversOrDefault,
+  uploadOrder,
   upload,
   uploadErrorText,
   SERVER_LIST_KIND,
@@ -1176,7 +1177,7 @@ async function signPending(p: Pending, at: number) {
   if (album === undefined) throw new Error('no album')
   const records = new Map<string, Event>()
   const auths: string[] = []
-  const servers = 'known' in ready ? [] : serversOrDefault(state.servers)
+  const servers = 'known' in ready ? [] : uploadOrder(state.servers)
   if ('known' in ready) records.set('', await sign(photoTemplate(ready.known, album, at)))
   else {
     const { full, thumb } = ready
