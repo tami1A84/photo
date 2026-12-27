@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { authTemplate, fetchBlob, serversOf, serversOrDefault, upload, UploadError, DEFAULT_SERVER } from '../src/lib/blossom'
+import { authTemplate, authorization, fetchBlob, serversOf, serversOrDefault, upload, UploadError, DEFAULT_SERVERS } from '../src/lib/blossom'
 import { sha256Hex } from '../src/lib/crypto'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -8,7 +8,8 @@ describe('写真のサーバー（Blossom）', () => {
   it('サーバー一覧は https だけ、並びのとおり', () => {
     const e = { tags: [['server', 'https://a.example/'], ['server', 'http://b.example'], ['server', 'https://c.example'], ['relay', 'x']] }
     expect(serversOf(e as never)).toEqual(['https://a.example', 'https://c.example'])
-    expect(serversOrDefault([])).toEqual([DEFAULT_SERVER])
+    expect(serversOrDefault([])).toEqual(['https://blossom.band', 'https://blossom.primal.net'])
+    expect(serversOrDefault(['https://a.example'])).toEqual(['https://a.example'])
   })
   it('認証は t・x・expiration', () => {
     const t = authTemplate('upload', ['f'.repeat(64)], 100)
@@ -30,6 +31,21 @@ describe('写真のサーバー（Blossom）', () => {
     expect(await upload(['https://a.example', 'https://b.example', 'https://c.example'], [file])).toBe('https://c.example')
     expect(calls).toEqual(['https://a.example/upload', 'https://b.example/upload', 'https://c.example/upload'])
     await expect(upload(['https://a.example'], [file])).rejects.toMatchObject({ code: 'type' })
+  })
+  it('規定のサーバーは、先頭がつながらなくても、署名を断っても、予備へ送る', async () => {
+    const x = 'e'.repeat(64)
+    const file = { bytes: new Uint8Array([1]), x, type: 'image/jpeg', auth: 'Nostr x' }
+    for (const refuse of [() => Promise.reject(new TypeError('Failed to fetch')), async () => new Response('', { status: 401 })]) {
+      vi.stubGlobal('fetch', async (url: string) => (url.startsWith(DEFAULT_SERVERS[0]!) ? refuse() : new Response(JSON.stringify({ sha256: x }))))
+      expect(await upload(serversOrDefault([]), [file])).toBe(DEFAULT_SERVERS[1])
+    }
+  })
+  it('Authorization は、base64 でも base64url でも同じ文字', () => {
+    for (const content of ['Upload blob', '写真を送る', 'a>b?c~d', 'x', 'xy']) {
+      const token = authorization({ content } as never).slice('Nostr '.length)
+      expect(token).toMatch(/^[A-Za-z0-9]+$/)
+      expect(JSON.parse(atob(token))).toEqual({ content })
+    }
   })
   it('取ってきたものは、名前の SHA-256 と合うものだけ', async () => {
     const good = new Uint8Array([1, 2, 3])

@@ -1,5 +1,5 @@
 // 写真のサーバー（Blossom：BUD-01・02・03）。送るのは、描き直した写真（公開、flow.upload）。前の暗号化した写真は、取りに行くだけ。
-// 送り先は、ご自身のサーバー一覧（kind:10063）の並び。なければ規定のサーバー（「ポスト」と同じ、オーナーの指定）。
+// 送り先は、ご自身のサーバー一覧（kind:10063）の並び。なければ規定のサーバー（「ポスト」と同じ、オーナーの指定）。先頭が断ったら、次へ送る。
 // 認証は kind:24242（t は upload か delete、x は SHA-256、expiration）。
 
 import type { Event, EventTemplate } from 'nostr-tools'
@@ -7,7 +7,8 @@ import { sha256Hex } from './crypto'
 
 export const SERVER_LIST_KIND = 10063
 export const AUTH_KIND = 24242
-export const DEFAULT_SERVER = 'https://blossoml3001.site'
+/** 一覧がないときの規定のサーバー。先頭から試し、2つめは予備（オーナーの指定、2026-12-27）。 */
+export const DEFAULT_SERVERS = ['https://blossom.band', 'https://blossom.primal.net']
 export const MAX_SERVERS = 3
 /** 送るときの認証の有効時間。たくさんの写真をまとめて送るあいだ、使い続けられるように。 */
 const AUTH_SECONDS = 2 * 60 * 60
@@ -53,7 +54,7 @@ export function serversOf(event: Event | null): string[] {
 }
 
 export function serversOrDefault(listed: string[]): string[] {
-  return listed.length ? listed.slice(0, MAX_SERVERS) : [DEFAULT_SERVER]
+  return listed.length ? listed.slice(0, MAX_SERVERS) : [...DEFAULT_SERVERS]
 }
 
 export function authTemplate(verb: 'upload' | 'delete', hashes: string[], now = Math.floor(Date.now() / 1000)): EventTemplate {
@@ -65,8 +66,13 @@ export function authTemplate(verb: 'upload' | 'delete', hashes: string[], now = 
   }
 }
 
+/**
+ * Authorization の値。base64 で読むサーバーにも、base64url（BUD-11、埋めなし）で読むサーバーにも通るように、
+ * 2つの書き方で同じ文字になる JSON にする（ASCII だけ、`>` `?` `~` は \u で書く、長さは空白で3の倍数に）。
+ */
 export function authorization(signed: Event): string {
-  return `Nostr ${btoa(JSON.stringify(signed))}`
+  const json = JSON.stringify(signed).replace(/[^\x20-\x7d]|[>?]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+  return `Nostr ${btoa(json.padEnd(Math.ceil(json.length / 3) * 3))}`
 }
 
 /** 公開した写真の URL（BUD-01：`/<sha256>` に、種類の拡張子を付けてもよい）。 */
@@ -119,7 +125,6 @@ export async function upload(servers: string[], files: Outgoing[]): Promise<stri
     } catch (e) {
       last = e instanceof UploadError ? e : new UploadError('failed')
       if (last.code === 'network' && last.server) unreachable.push(last.server)
-      if (last.code === 'auth') break
     }
   }
   if (last.code === 'network' && unreachable.length > 1) throw new UploadError('network', [...new Set(unreachable)].join('、'))
