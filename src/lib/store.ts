@@ -131,6 +131,8 @@ export interface Album {
   /** アルバムの定義を読みに行ったか */
   checked: boolean
   items: Map<string, SharedItem>
+  /** 共有リンクで開いた、参加していないアルバム（コレクションには並べない） */
+  visitor?: boolean
 }
 
 /** まだ答えていない、共有アルバムへの招待。 */
@@ -421,13 +423,27 @@ function arrange() {
     if (shelf.favorites.has(p.id)) photo.fav = true
     state.files.set(p.id, { scope: 'file', id: shortId(p.id), coord: p.id, author: p.author, photo, at: p.at })
   }
-  const ids = new Set(shelf.albums.map((a) => a.id))
+  // 共有リンクで開いた、参加していないアルバム：持ち主から見た形で組み立てる
+  const visited = [...visits.keys()]
+    .filter((c) => !shelf.albums.some((a) => a.coord === c))
+    .map((c) => shelfOf(received.values(), splitCoord(c)!.pubkey).albums.find((a) => a.coord === c))
+    .filter((a): a is NonNullable<typeof a> => !!a)
+  const ids = new Set([...shelf.albums, ...visited].map((a) => a.id))
   for (const a of state.albums.values()) if (a.coord && !ids.has(a.id)) state.albums.delete(a.id)
-  for (const s of shelf.albums) {
+  for (const s of [...shelf.albums, ...visited]) {
     const items = new Map(
       s.photos.map((p): [string, SharedItem] => [p.id, { scope: s.id, id: shortId(p.id), coord: p.id, author: p.author, photo: publicPhoto(p, p.at), at: p.at }]),
     )
-    const next = { id: s.id, coord: s.coord, owner: s.owner, def: { name: s.name, members: s.members, hidden: [] }, guests: s.guests, checked: true, items }
+    const next = {
+      id: s.id,
+      coord: s.coord,
+      owner: s.owner,
+      def: { name: s.name, members: s.members, hidden: [] },
+      guests: s.guests,
+      checked: true,
+      items,
+      visitor: !shelf.albums.includes(s),
+    }
     // 開いている画面が同じものを見続けられるように、中身だけを差し替える
     const cur = state.albums.get(s.id)
     if (cur) Object.assign(cur, next)
@@ -464,6 +480,7 @@ function restoreMine(pk: string) {
 
 export async function start(pk: string) {
   state.me = pk
+  visits.clear()
   blockAsks = 0
   blocks.start(pk)
   restoreMine(pk)
@@ -648,7 +665,8 @@ async function refreshAlbums() {
 /** アルバムの読み先：自分の読み先、持ち主とメンバーの書き込み用リレー、yabu.me。 */
 function albumRelays(a: Album): string[] {
   const people = [a.owner, ...(a.def?.members ?? [])]
-  return uniq([...readRelays(), ...people.flatMap((p) => peopleRelays.get(p)?.write.slice(0, 3) ?? [])]).slice(0, 16)
+  const hints = (a.coord && visits.get(a.coord)?.relays) || []
+  return uniq([...hints, ...readRelays(), ...people.flatMap((p) => peopleRelays.get(p)?.write.slice(0, 3) ?? [])]).slice(0, 16)
 }
 
 /** 公開のアルバムの、いちばん新しい版、写真、出欠、外した写真。 */
@@ -696,6 +714,7 @@ async function requestPersist() {
 }
 
 export async function signOutAndForget(pk: string) {
+  visits.clear()
   for (const p of state.pending) if (p.thumbUrl?.startsWith('blob:')) URL.revokeObjectURL(p.thumbUrl)
   clearImageCache()
   await dropDb(pk)
@@ -755,7 +774,7 @@ export function membersOf(a: Album): string[] {
 
 /** 自分がまだメンバーか。定義を読めていないあいだはメンバーとして扱う。 */
 export function isMember(a: Album): boolean {
-  if (!state.me) return false
+  if (!state.me || a.visitor) return false
   if (a.coord || a.owner === state.me) return true
   if (!a.checked) return true
   return !!a.def && a.def.members.includes(state.me)
@@ -1241,6 +1260,82 @@ export async function acceptInvite(inv: Invite) {
   take([await send(joinTemplate(inv.coord, true, shelfNow().joins.get(inv.coord)))])
   const a = state.albums.get(inv.id)
   if (a) await loadOpen(a, inv.coord)
+}
+
+// ── 共有リンク（flow.share） ─────────────────
+// リンクは、アルバムの naddr に持ち主のリレーを2つ添えたもの。開いた人をメンバーにはしない。
+
+/** 共有リンクで開いたアルバム：座標 → リレーの手がかりと、読み終えたか。 */
+const visits = new Map<string, { relays: string[]; done: boolean }>()
+
+/** 共有リンクを出せるのは、このアプリで作った公開のアルバムだけ。 */
+export const canLink = (a: Album) => !!a.coord && splitCoord(a.coord)?.kind === PICTURE_SET
+
+export function albumLink(a: Album): string {
+  const c = splitCoord(a.coord!)!
+  const relays = (a.owner === state.me ? writeRelays() : albumRelays(a)).filter((r) => r !== FALLBACK).slice(0, 2)
+  return `${location.origin}/#/a/${nip19.naddrEncode({ kind: c.kind, pubkey: c.pubkey, identifier: c.d, relays })}`
+}
+
+/** 画面の場所の naddr を読む（リレーの手がかり付きでもよい）。このアプリのアルバムでなければ null。 */
+export function readLink(s: string): { id: string; coord: string; relays: string[] } | null {
+  try {
+    const d = nip19.decode(s)
+    if (d.type !== 'naddr' || d.data.kind !== PICTURE_SET) return null
+    const { kind, pubkey, identifier } = d.data
+    return {
+      id: nip19.naddrEncode({ kind, pubkey, identifier }),
+      coord: `${kind}:${pubkey}:${identifier}`,
+      relays: (d.data.relays ?? []).filter((r) => /^wss:\/\/[^\s/]+/.test(r)).slice(0, 4),
+    }
+  } catch {
+    return null
+  }
+}
+
+/** 共有リンクのアルバムを読みに行く（一度だけ）。 */
+export function visit(link: { coord: string; relays: string[] }) {
+  const cur = visits.get(link.coord)
+  const found = [...state.albums.values()].some((a) => a.coord === link.coord)
+  // 読んでいるとき・見つかったときは読み直さない（見つからなかったら、開き直したときにもう一度）
+  if (cur && (!cur.done || found)) {
+    cur.relays = uniq([...link.relays, ...cur.relays]).slice(0, 4)
+    return
+  }
+  const v = { relays: uniq([...link.relays, ...(cur?.relays ?? [])]).slice(0, 4), done: false }
+  visits.set(link.coord, v)
+  void loadVisit(link.coord)
+    .catch(() => {})
+    .finally(() => {
+      v.done = true
+      emit()
+    })
+}
+
+/** 共有リンクのアルバムを、まだ読んでいるか（読み終えて見つからなければ false）。 */
+export const visiting = (coord: string) => visits.get(coord)?.done === false
+
+async function loadVisit(coord: string) {
+  const c = splitCoord(coord)!
+  await relaysOf([c.pubkey])
+  const relays = uniq([...(visits.get(coord)?.relays ?? []), ...readRelays(), ...(peopleRelays.get(c.pubkey)?.write.slice(0, 3) ?? [])]).slice(0, 16)
+  const [heads, gone] = await Promise.all([
+    query(relays, { kinds: [c.kind], authors: [c.pubkey], '#d': [c.d] }),
+    query(relays, { kinds: [KIND_DELETE], authors: [c.pubkey], '#a': [coord] }),
+  ])
+  take([...gone, ...heads])
+  const a = [...state.albums.values()].find((x) => x.coord === coord)
+  if (a) await loadOpen(a, coord)
+}
+
+/** 招かれた人か（持ち主が人に選んだ）。 */
+export const isInvited = (a: Album) => !!state.me && a.owner !== state.me && !!a.def?.members.includes(state.me)
+
+/** 共有リンクで開いたアルバムに参加する（招かれた人だけ）。 */
+export async function joinAlbum(a: Album) {
+  if (!a.coord || !isInvited(a)) return
+  take([await send(joinTemplate(a.coord, true, shelfNow().joins.get(a.coord)))])
+  await loadOpen(a, a.coord)
 }
 
 export function declineInvite(inv: Invite) {

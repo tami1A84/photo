@@ -133,3 +133,59 @@ describe('共有アルバム', () => {
     expect(store.libraryView()).toEqual([])
   })
 })
+
+describe('共有リンク', () => {
+  const owner = generateSecretKey()
+  const OWNER = getPublicKey(owner)
+  const albumBy = (members: string[]) =>
+    finalizeEvent(
+      { kind: 30006, created_at: 1_700_000_000, content: '', tags: [['d', 'trip'], ['title', '旅行'], ['L', 'xyz.atwig.photo'], ['l', 'album', 'xyz.atwig.photo'], ...members.map((p) => ['p', p])] },
+      owner,
+    )
+  const photoIn = (coord: string) =>
+    finalizeEvent({ kind: 1063, created_at: 1_700_000_100, content: '', tags: [['url', `https://s.example/${'c'.repeat(64)}.jpg`], ['m', 'image/jpeg'], ['x', 'c'.repeat(64)], ['a', coord]] }, owner)
+  const coord = () => `30006:${OWNER}:trip`
+
+  it('リンクは手がかりのリレー付き。読むと、手がかりのない名前と座標になる。このアプリのアルバムだけ', async () => {
+    const { naddrEncode } = await import('nostr-tools/nip19')
+    const link = store.readLink(naddrEncode({ kind: 30006, pubkey: OWNER, identifier: 'trip', relays: ['wss://hint.example', 'https://bad.example'] }))
+    expect(link).toEqual({ id: naddrEncode({ kind: 30006, pubkey: OWNER, identifier: 'trip' }), coord: coord(), relays: ['wss://hint.example'] })
+    expect(store.readLink(naddrEncode({ kind: 31923, pubkey: OWNER, identifier: 'trip' }))).toBeNull()
+    expect(store.readLink('naddr1broken')).toBeNull()
+  })
+
+  it('招かれていない人：見るだけで、コレクションには並ばず、参加もできない', async () => {
+    relay.push(albumBy([]), photoIn(coord()))
+    store.visit(store.readLink((await import('nostr-tools/nip19')).naddrEncode({ kind: 30006, pubkey: OWNER, identifier: 'trip' }))!)
+    await settle()
+    const a = [...state.albums.values()].find((x) => x.coord === coord())!
+    expect(a).toMatchObject({ visitor: true })
+    expect(store.albumItems(a)).toHaveLength(1)
+    expect(store.visibleAlbums()).toEqual([])
+    expect(store.isInvited(a)).toBe(false)
+    await store.joinAlbum(a)
+    expect(sent).toEqual([])
+    expect(store.albumLink(a)).toMatch(/^http:\/\/localhost:3000\/#\/a\/naddr1/)
+  })
+
+  it('招かれた人：リンクから参加すると、メンバーになる', async () => {
+    relay.push(albumBy([ME]))
+    store.visit({ coord: coord(), relays: [] })
+    await settle()
+    const a = [...state.albums.values()].find((x) => x.coord === coord())!
+    expect(store.isInvited(a)).toBe(true)
+    expect(state.invites.size).toBe(1)
+    await store.joinAlbum(a)
+    expect(sent.map((e) => e.kind)).toEqual([30078])
+    expect(a.visitor).toBe(false)
+    expect(store.visibleAlbums().map(store.albumName)).toEqual(['旅行'])
+    expect(state.invites.size).toBe(0)
+  })
+
+  it('見つからないときは、読み終えたことがわかる', async () => {
+    store.visit({ coord: `30006:${OWNER}:none`, relays: [] })
+    expect(store.visiting(`30006:${OWNER}:none`)).toBe(true)
+    await settle()
+    expect(store.visiting(`30006:${OWNER}:none`)).toBe(false)
+  })
+})

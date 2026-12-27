@@ -597,6 +597,15 @@ body {
   gap: var(--gap-sm);
   flex: none;
 }
+/* 「リンクを共有」をコピーしたときは、ボタンの下に出す */
+.header-right .glass-button.round {
+  position: relative;
+}
+.header-right .copied {
+  top: calc(100% + var(--gap-xs));
+  right: 0;
+  white-space: nowrap;
+}
 .glass-button.me {
   overflow: hidden;
 }
