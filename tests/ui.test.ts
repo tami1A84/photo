@@ -227,6 +227,15 @@ describe('画面の組み立て', () => {
     expect([...s.el.querySelectorAll('button')].filter((b) => b.textContent === '参加')).toHaveLength(1)
   })
 
+  it('戻るのある見出しは2段（上にボタン、下に名前）。ライブラリとコレクションは1段のまま', () => {
+    const a = album('小倉オフ')
+    state.albums.set(a.id, a)
+    expect(photosScreen(a.id).el.querySelector('.large-header')!.classList.contains('stacked')).toBe(true)
+    expect(photosScreen('trash').el.querySelector('.large-header')!.classList.contains('stacked')).toBe(true)
+    expect(photosScreen('lib').el.querySelector('.large-header')!.classList.contains('stacked')).toBe(false)
+    expect(collectionsScreen(() => {}).el.querySelector('.large-header')!.classList.contains('stacked')).toBe(false)
+  })
+
   it('送る前の確認に、公開されることを出す', async () => {
     const { maybeConfirmSend } = await import('../src/ui/sheets')
     state.pending = [{ tmp: 't', target: 'lib', source: new File([], 'a'), status: 'waiting' }]

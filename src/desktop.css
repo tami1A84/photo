@@ -144,6 +144,15 @@
     display: none;
   }
 
+  /* 戻るボタンがないので、名前とボタンは1段のまま */
+  html[data-desk] .large-header.stacked {
+    flex-wrap: nowrap;
+  }
+  html[data-desk] .large-header.stacked .heading {
+    order: 0;
+    flex-basis: auto;
+  }
+
   /* ── 操作は上に集める ── */
 
   /* タブは左の列が受け持つ。「＋」は、見出しの右の端へ */
