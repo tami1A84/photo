@@ -83,6 +83,8 @@ export async function shareLink(a: Album, anchor: HTMLElement) {
 
 export function photosScreen(scope: Scope) {
   const album: Album | null = state.albums.get(scope) ?? null
+  // サインインしていない人（共有リンクで開いた）：見て、写真を開き、リンクを渡すだけ
+  const guest = !state.me
   const g = grid({
     onOpen: (item) => (location.hash = `#/v/${scope}/${item.id}`),
     onPending: (p) => openPending(p),
@@ -122,7 +124,7 @@ export function photosScreen(scope: Scope) {
       right.push(b)
     }
     if (album && !album.visitor) right.push(glassButton('メンバー', () => openMembers(album), 'people'))
-    if (list.length)
+    if (list.length && !guest)
       right.push(
         glassButton(selecting ? 'キャンセル' : '選択', () => {
           selecting = !selecting
@@ -131,7 +133,7 @@ export function photosScreen(scope: Scope) {
           renderBottom()
         }),
       )
-    const back = scope === 'lib' ? undefined : { href: '#/c', label: 'コレクション' }
+    const back = scope === 'lib' || guest ? undefined : { href: '#/c', label: 'コレクション' }
     headerSlot.replaceChildren(
       largeHeader({ title: titleOf(scope), sub: list.length ? count(list.length) : null, back, right, overPhotos: true }),
     )
@@ -152,9 +154,13 @@ export function photosScreen(scope: Scope) {
   function renderBottom() {
     if (!selecting) {
       const invited = !!album?.visitor && isInvited(album)
-      const sig = `tabs:${invited}`
+      const sig = `tabs:${invited}:${guest}`
       if (bottomSig === sig) return
       bottomSig = sig
+      if (guest)
+        return void bottomSlot.replaceChildren(
+          button({ class: 'glass-button capsule unlock', onclick: () => window.dispatchEvent(new Event('photo:signin')) }, 'サインイン'),
+        )
       bottomSlot.replaceChildren(
         scope === 'trash' ? h('span') : tabbar(scope === 'lib' ? 'lib' : 'collections', add),
         ...(invited ? [button({ class: 'glass-button capsule unlock', onclick: () => join(false) }, '参加')] : []),
