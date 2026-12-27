@@ -1,15 +1,18 @@
 // 写真が並ぶ画面：ライブラリ、お気に入り、最近削除した項目、共有アルバム（pattern.library、pattern.album）。
 
-import { h } from '../lib/dom'
 import {
   albumItems,
+  albumLink,
   albumName,
+  canLink,
   canRemove,
   deleteItems,
   fileOf,
   isFile,
+  isInvited,
   isPosted,
   itemsOf,
+  joinAlbum,
   pendingFor,
   purge,
   restore,
@@ -21,8 +24,9 @@ import {
   type LibItem,
   type SharedItem,
 } from '../lib/store'
+import { button, h } from '../lib/dom'
 import { glassButton, largeHeader, selectionBar, tabbar } from './bars'
-import { errorSheet, homeScreenNotice, isUserCancel } from './common'
+import { copyNear, errorSheet, homeScreenNotice, isUserCancel } from './common'
 import { grid } from './grid'
 import { act, confirmAction, openAddPhotos, openAlbumPicker, openMembers, openPending, pickFiles } from './sheets'
 
@@ -66,6 +70,17 @@ export async function shareItems(items: Item[]) {
   }
 }
 
+/** 共有アルバムのリンクを、共有シートに渡す（使えないときはコピー）。開いた人をメンバーにはしない。 */
+export async function shareLink(a: Album, anchor: HTMLElement) {
+  const url = albumLink(a)
+  try {
+    if (navigator.share) await navigator.share({ title: albumName(a), url })
+    else await copyNear(anchor, url)
+  } catch (e) {
+    if ((e as { name?: string })?.name !== 'AbortError') await copyNear(anchor, url)
+  }
+}
+
 export function photosScreen(scope: Scope) {
   const album: Album | null = state.albums.get(scope) ?? null
   const g = grid({
@@ -81,8 +96,12 @@ export function photosScreen(scope: Scope) {
 
   const items = () => itemsOf(scope)
   const target = scope === 'lib' || album ? scope : null
+  // 共有リンクで開いた人：招かれていれば「参加」、ほかの人は見るだけ
+  const join = (thenAdd: boolean) =>
+    void act(() => joinAlbum(album!), '参加できませんでした。もう一度お試しください。').then((ok) => ok && thenAdd && openAddPhotos(album!))
   const add = () => {
     if (album && !album.coord) errorSheet('暗号化した前の共有アルバムには、写真を足せません。')
+    else if (album?.visitor) isInvited(album) ? join(true) : errorSheet('メンバーではないので、写真を足せません。')
     else if (album) openAddPhotos(album)
     else pickFiles('lib')
   }
@@ -94,11 +113,15 @@ export function photosScreen(scope: Scope) {
 
   function renderHeader() {
     const list = items()
-    const sig = JSON.stringify([titleOf(scope), list.length, selecting, album?.id ?? null])
+    const sig = JSON.stringify([titleOf(scope), list.length, selecting, album?.id ?? null, !!album?.visitor])
     if (sig === headerSig) return
     headerSig = sig
     const right: (HTMLElement | null)[] = []
-    if (album) right.push(glassButton('メンバー', () => openMembers(album), 'people'))
+    if (album && canLink(album)) {
+      const b: HTMLElement = glassButton('リンクを共有', () => void shareLink(album, b), 'share')
+      right.push(b)
+    }
+    if (album && !album.visitor) right.push(glassButton('メンバー', () => openMembers(album), 'people'))
     if (list.length)
       right.push(
         glassButton(selecting ? 'キャンセル' : '選択', () => {
@@ -128,9 +151,14 @@ export function photosScreen(scope: Scope) {
 
   function renderBottom() {
     if (!selecting) {
-      if (bottomSig === 'tabs') return
-      bottomSig = 'tabs'
-      bottomSlot.replaceChildren(scope === 'trash' ? h('span') : tabbar(scope === 'lib' ? 'lib' : 'collections', add))
+      const invited = !!album?.visitor && isInvited(album)
+      const sig = `tabs:${invited}`
+      if (bottomSig === sig) return
+      bottomSig = sig
+      bottomSlot.replaceChildren(
+        scope === 'trash' ? h('span') : tabbar(scope === 'lib' ? 'lib' : 'collections', add),
+        ...(invited ? [button({ class: 'glass-button capsule unlock', onclick: () => join(false) }, '参加')] : []),
+      )
       return
     }
     bottomSig = ''

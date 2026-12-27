@@ -194,6 +194,39 @@ describe('画面の組み立て', () => {
     expect(document.querySelector('dialog')!.querySelectorAll('.sheet-body button')).toHaveLength(0)
   })
 
+  it('共有リンク：このアプリのアルバムの見出しに出て、共有シートにアルバムのリンクを渡す', async () => {
+    const OWNER = 'c'.repeat(64)
+    const { naddrEncode, decode } = await import('nostr-tools/nip19')
+    const a = album('旅行', { id: naddrEncode({ kind: 30006, pubkey: OWNER, identifier: 't' }), coord: `30006:${OWNER}:t`, owner: OWNER })
+    state.albums.set(a.id, a)
+    const share = vi.fn(async () => {})
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { share }))
+    const s = photosScreen(a.id)
+    const labels = () => [...s.el.querySelectorAll('.large-header button')].map((b) => b.getAttribute('aria-label') ?? b.textContent)
+    expect(labels()).toEqual(['リンクを共有', 'メンバー'])
+    ;(s.el.querySelector('[aria-label="リンクを共有"]') as HTMLButtonElement).click()
+    await new Promise((r) => setTimeout(r, 0))
+    const { title, url } = (share.mock.calls[0] as unknown as [{ title: string; url: string }])[0]
+    expect(title).toBe('旅行')
+    const d = decode(url.split('#/a/')[1]!)
+    expect(d).toMatchObject({ type: 'naddr', data: { kind: 30006, pubkey: OWNER, identifier: 't' } })
+    vi.unstubAllGlobals()
+
+    // 前の暗号化したアルバムと、招待状のアルバムには出さない
+    for (const b of [album('むかし', { id: 'e'.repeat(64), coord: undefined }), album('忘年会', { id: 'naddr1party', coord: `31923:${ME}:party` })]) {
+      state.albums.set(b.id, b)
+      expect(photosScreen(b.id).el.querySelector('[aria-label="リンクを共有"]')).toBeNull()
+    }
+  })
+
+  it('共有リンクで開いた、招かれた人：「参加」が出る。メンバーのシートは出さない', () => {
+    const a = album('旅行', { owner: 'c'.repeat(64), coord: `30006:${'c'.repeat(64)}:t`, def: { name: '旅行', members: [ME], hidden: [] }, visitor: true })
+    state.albums.set(a.id, a)
+    const s = photosScreen(a.id)
+    expect(s.el.querySelector('[aria-label="メンバー"]')).toBeNull()
+    expect([...s.el.querySelectorAll('button')].filter((b) => b.textContent === '参加')).toHaveLength(1)
+  })
+
   it('送る前の確認に、公開されることを出す', async () => {
     const { maybeConfirmSend } = await import('../src/ui/sheets')
     state.pending = [{ tmp: 't', target: 'lib', source: new File([], 'a'), status: 'waiting' }]

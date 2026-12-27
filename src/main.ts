@@ -16,6 +16,7 @@ import {
   itemsOf,
   libraryView,
   load,
+  readLink,
   refreshIfStale,
   setFavorite,
   signOutAndForget,
@@ -23,12 +24,15 @@ import {
   state,
   subscribe,
   restore,
+  visit,
+  visiting,
   type FileItem,
   type Item,
   type LibItem,
   type SharedItem,
 } from './lib/store'
-import { isUserCancel, nameOf, transition } from './ui/common'
+import { errorSheet, isUserCancel, nameOf, transition } from './ui/common'
+import { largeHeader } from './ui/bars'
 import { memoriesOf } from './lib/memories'
 import { collectionsScreen } from './ui/collections'
 import { memoryScreen } from './ui/memory'
@@ -156,6 +160,24 @@ function placeSide(r: Route | null) {
   if (!side.el.isConnected) app.before(side.el)
 }
 
+/** 共有リンクのアルバムが届くまでの画面。届いたら、アルバムの画面に作り直す。 */
+function waitScreen(id: string, coord: string): Screen {
+  const el = h('main', { class: 'photos' }, largeHeader({ title: '共有アルバム', back: { href: '#/c', label: 'コレクション' }, overPhotos: true }))
+  let gone = false
+  return {
+    el,
+    update() {
+      if (gone) return
+      if (state.albums.has(id)) render(true)
+      else if (!visiting(coord)) {
+        gone = true
+        errorSheet('共有アルバムを開けませんでした。もう一度お試しください。')
+        location.hash = '#/c'
+      }
+    },
+  }
+}
+
 function render(force = false) {
   if (!state.me) return
   const r = route()
@@ -213,10 +235,19 @@ function render(force = false) {
   } else if (r.name === 'collections') next = collectionsScreen(onSignOut)
   else {
     if (!['lib', 'fav', 'trash'].includes(r.scope) && !state.albums.has(r.scope)) {
-      location.hash = '#/c'
-      return
-    }
-    next = photosScreen(r.scope)
+      // 共有リンク：リレーの手がかりを覚えて、手がかりのない場所に置き換える。届くまでは見出しだけ
+      const link = readLink(r.scope)
+      if (!link) {
+        location.hash = '#/c'
+        return
+      }
+      visit(link)
+      if (link.id !== r.scope) {
+        history.replaceState(history.state, '', `#/a/${link.id}`)
+        return render(true)
+      }
+      next = waitScreen(link.id, link.coord)
+    } else next = photosScreen(r.scope)
   }
   screen = next
   if (base) app.append(next.el)
