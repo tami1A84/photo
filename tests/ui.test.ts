@@ -107,6 +107,64 @@ describe('画面の組み立て', () => {
     expect(ok.disabled).toBe(false)
   })
 
+  it('新規共有アルバム：開いたら名前の欄にいて、写真はあとから届いたものも選べ、選び直しで前の選択が残る', async () => {
+    // 見えそうになったらすぐ読む IntersectionObserver
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(private cb: (e: { isIntersecting: boolean; target: Element }[]) => void) {}
+        observe(target: Element) {
+          this.cb([{ isIntersecting: true, target }])
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    )
+    const { cancelWaiting } = await import('../src/lib/store')
+    newAlbumSheet()
+    const sheet = document.querySelector('dialog')!
+    const name = sheet.querySelector('input') as HTMLInputElement
+    expect(document.activeElement).toBe(name)
+    const pick = [...sheet.querySelectorAll('button')].find((b) => b.textContent === '写真を追加') as HTMLButtonElement
+    // ライブラリがまだ空でも押せる
+    expect(pick.disabled).toBe(false)
+    pick.click()
+    const picker = [...document.querySelectorAll('dialog')].at(-1)!
+    expect(picker.textContent).toContain('ライブラリに写真がありません。')
+    // 開いているあいだにリレーから写真が届く
+    const pref = { x: 'f'.repeat(64), key: '', iv: '', type: 'image/jpeg', w: 1, h: 1, size: 0 }
+    const pid = 'c'.repeat(32)
+    state.files.set(pid, { scope: 'file', id: pid, coord: 'c'.repeat(64), author: ME, photo: { full: pref, thumb: pref, servers: [], taken: 9, added: 9, src: 'https://x.example/a.jpg' }, at: 9 })
+    cancelWaiting() // 変わったことを知らせる
+    await new Promise((r) => setTimeout(r, 0))
+    const cell = picker.querySelector(`[data-key="file/${pid}"]`) as HTMLButtonElement
+    expect(cell).not.toBeNull()
+    expect(cell.querySelector('img')!.getAttribute('src')).toBe('https://x.example/a.jpg')
+    cell.click()
+    ;(picker.querySelector('[aria-label="完了"]') as HTMLButtonElement).click()
+    expect(pick.textContent).toBe('1枚の写真')
+    // もう一度開くと、選んだまま
+    pick.click()
+    const again = [...document.querySelectorAll('dialog')].at(-1)!
+    expect(again.querySelector(`[data-key="file/${pid}"]`)?.getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('アルバムを作るときに選んだ写真は、確認のシートを出さない（「追加」で足す写真は出す）', async () => {
+    const { addPhotos, waitingCount } = await import('../src/lib/store')
+    state.pending = []
+    const pref = { x: 'f'.repeat(64), key: '', iv: '', type: 'image/jpeg', w: 1, h: 1, size: 0 }
+    const it2 = { scope: 'file' as const, id: 'd'.repeat(32), coord: 'd'.repeat(64), author: ME, photo: { full: pref, thumb: pref, servers: [], taken: 1, added: 1, src: 'https://x.example/b.jpg' }, at: 1 }
+    addPhotos([it2], 'naddr1test', true)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(state.pending[0]?.confirmed).toBe(true)
+    expect(waitingCount()).toBe(0)
+    state.pending = []
+    addPhotos([it2], 'naddr1test')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(waitingCount()).toBe(1)
+    state.pending = []
+  })
+
   it('前の暗号化したアルバム：写真は足せない。退出はできて、人は変えられない', async () => {
     const a = album('むかし', { id: 'e'.repeat(64), coord: undefined })
     state.albums.set(a.id, a)
