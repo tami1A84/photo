@@ -149,6 +149,15 @@ describe('画面の組み立て', () => {
     expect(again.querySelector(`[data-key="file/${pid}"]`)?.getAttribute('aria-pressed')).toBe('true')
   })
 
+  it('アルバムの＋：ライブラリがまだ届いていなくても「ライブラリから選ぶ」を押せる', async () => {
+    const { openAddPhotos } = await import('../src/ui/sheets')
+    openAddPhotos(album('旅行'))
+    const lib = [...document.querySelectorAll('dialog button')].find((b) => b.textContent === 'ライブラリから選ぶ') as HTMLButtonElement
+    expect(lib.disabled).toBe(false)
+    lib.click()
+    expect([...document.querySelectorAll('dialog')].at(-1)!.textContent).toContain('ライブラリに写真がありません。')
+  })
+
   it('アルバムを作るときに選んだ写真は、確認のシートを出さない（「追加」で足す写真は出す）', async () => {
     const { addPhotos, waitingCount } = await import('../src/lib/store')
     state.pending = []
