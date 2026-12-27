@@ -13,6 +13,7 @@ import { forgetSnapshot, loadSnapshot, saveSnapshot } from './snapshot'
 import { AGGREGATORS, FALLBACK, publish, query, queryAll } from './relays'
 import { contactsOf, isValid, newestOf, profileOf, relayList, type Profile } from './nostr'
 import { ensureKey, isWarm, markWarm, selfDecrypt, selfEncrypt, onNextTouch, unlock } from './unlock'
+import { otherPubkey } from './signer'
 import { open, randomId, sha256Hex } from './crypto'
 import { ImageError, prepare, type Picture } from './image'
 import {
@@ -159,8 +160,8 @@ export interface Pending {
   thumbUrl?: string
   /** 送る用意ができたもの。もう公開されている写真なら、そのファイル（送り直さない） */
   ready?: { full: Shot; thumb: Shot } | { known: PhotoFile }
-  /** 署名済み（やり直すときに使う）。記録は、受け付けたサーバーごと */
-  signed?: { at: number; auths: string[]; records: Map<string, Event> }
+  /** 署名済み（やり直すときに使う）。記録は、受け付けたサーバーごと。まだなければ、受け付けたあとに署名する */
+  signed?: { at: number; auths: string[]; servers: string[]; records: Map<string, Event> }
   /** 送ってよいと押してあるもの（アルバムを作るときに選んだ写真、「追加」を押した写真）。確認のシートを出さない */
   confirmed?: boolean
 }
@@ -1175,34 +1176,53 @@ async function signPending(p: Pending, at: number) {
   if (album === undefined) throw new Error('no album')
   const records = new Map<string, Event>()
   const auths: string[] = []
+  const servers = 'known' in ready ? [] : serversOrDefault(state.servers)
   if ('known' in ready) records.set('', await sign(photoTemplate(ready.known, album, at)))
   else {
     const { full, thumb } = ready
-    // URL はサーバーごとに決まるので、どこが受け付けてもよいように、先にまとめて署名する（キャッシュの60秒のあいだに）
-    for (const s of serversOrDefault(state.servers)) {
-      const file: PhotoFile = { url: blobUrl(s, full.x, full.type), x: full.x, type: full.type, size: full.bytes.length, w: full.w, h: full.h, thumb: blobUrl(s, thumb.x, thumb.type) }
-      records.set(s, await sign(photoTemplate(file, album, at)))
-    }
+    // URL はサーバーごとに決まるので、どこが受け付けてもよいように、先にまとめて署名する（キャッシュの60秒のあいだに）。
+    // 拡張機能と署名アプリは、署名のたびに確認を出すことがあるので、受け付けたサーバーの分だけを、あとで署名する（deliver）
+    if (!otherPubkey()) for (const s of servers) records.set(s, await sign(photoTemplate(fileAt(s, ready), album, at)))
     for (const f of [thumb, full]) auths.push(authorization(await sign(authTemplate('upload', [f.x]))))
   }
-  p.signed = { at, auths, records }
+  p.signed = { at, auths, servers, records }
 }
+
+const fileAt = (s: string, { full, thumb }: { full: Shot; thumb: Shot }): PhotoFile => ({
+  url: blobUrl(s, full.x, full.type),
+  x: full.x,
+  type: full.type,
+  size: full.bytes.length,
+  w: full.w,
+  h: full.h,
+  thumb: blobUrl(s, thumb.x, thumb.type),
+})
 
 async function deliver(p: Pending) {
   const ready = p.ready!
   const g = p.signed!
   try {
     let server = ''
-    if (!('known' in ready)) server = await upload([...g.records.keys()], [ready.thumb, ready.full].map((f, i) => ({ ...f, auth: g.auths[i]! })))
-    const record = g.records.get(server)!
+    if (!('known' in ready)) server = await upload(g.servers, [ready.thumb, ready.full].map((f, i) => ({ ...f, auth: g.auths[i]! })))
     const a = p.target === 'lib' ? null : state.albums.get(p.target)
+    let record = g.records.get(server)
+    if (!record) {
+      if ('known' in ready || (a !== null && !a?.coord)) throw new Error('no album')
+      record = await sign(photoTemplate(fileAt(server, ready), a?.coord ?? null, g.at))
+      g.records.set(server, record)
+    }
     const ok = await publish(a ? relaysForAlbum(a) : writeRelays(), record)
     if (!ok.length) throw new Error('not delivered')
     take([record])
     drop(p)
   } catch (e) {
     p.status = 'failed'
-    p.error = e instanceof Error && e.message === 'not delivered' ? '記録をリレーに届けられませんでした。もう一度お試しください。' : uploadErrorText(e)
+    p.error =
+      e instanceof Error && e.message === 'not delivered'
+        ? '記録をリレーに届けられませんでした。もう一度お試しください。'
+        : isUserCancel(e)
+          ? '写真を追加できませんでした。もう一度お試しください。'
+          : uploadErrorText(e)
     emit()
   }
 }
