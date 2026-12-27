@@ -151,6 +151,30 @@ describe('共有アルバム', () => {
   })
 })
 
+describe('一覧のサーバーが答えないとき', () => {
+  it('規定のサーバーへ送り、記録の URL もそのサーバーになる（一覧は書き換えない）', async () => {
+    state.servers = ['https://dead.example']
+    const ok = globalThis.fetch
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (url.startsWith('https://dead.example')) throw new TypeError('Failed to fetch')
+      return ok(url, init)
+    }) as typeof fetch
+    try {
+      store.addPhotos([photo()], 'lib')
+      await settle()
+      await store.confirmSend()
+      expect(world.puts.map((p) => new URL(p.url).host)).toEqual(['blossom.band', 'blossom.band'])
+      const rec = sent.find((e) => e.kind === 1063)!
+      expect(rec.tags.find((t) => t[0] === 'url')?.[1]).toMatch(/^https:\/\/blossom\.band\//)
+      expect(sent.some((e) => e.kind === 10063)).toBe(false)
+      expect(state.pending).toEqual([])
+    } finally {
+      globalThis.fetch = ok
+      ;(await import('../src/lib/blossom')).forgetDown()
+    }
+  })
+})
+
 describe('共有リンク', () => {
   const owner = generateSecretKey()
   const OWNER = getPublicKey(owner)

@@ -6,6 +6,18 @@ import { isDesktop, tip } from '../lib/desk'
 import { icon } from '../lib/icons'
 import { fullUrl, thumbUrl, type Item } from '../lib/store'
 
+/** 写真が読めるか、画面の外で確かめる（読めない URL で、出ている写真を消さないように）。 */
+function loads(url: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const probe = new Image()
+    probe.referrerPolicy = 'no-referrer'
+    probe.decoding = 'async'
+    probe.onload = () => resolve(url)
+    probe.onerror = () => reject(new Error('image'))
+    probe.src = url
+  })
+}
+
 export interface ViewerActions {
   share: (item: Item) => void
   favorite?: (item: Item) => void
@@ -91,16 +103,30 @@ export function viewerScreen(scope: string, items: Item[], startId: string, back
     if (!s || !item || s.dataset.loaded) return
     s.dataset.loaded = '1'
     const img = s.querySelector('img')!
-    void thumbUrl(item.photo).then((u) => {
-      if (!img.dataset.full) img.src = u
-    }, () => {})
-    void fullUrl(item.photo).then(
-      (u) => {
-        img.dataset.full = '1'
-        img.src = u
-      },
-      () => s.classList.add('missing'),
-    )
+    // 読めたものだけを出す。大きい写真が読めなければ、並べる写真のまま。どちらも読めなければ、ないことを出す
+    let failed = 0
+    const fail = () => ++failed === 2 && s.classList.add('missing')
+    void thumbUrl(item.photo)
+      .then(loads)
+      .then((u) => {
+        if (!img.dataset.full) img.src = u
+      }, fail)
+    const full = (again: boolean) =>
+      void fullUrl(item.photo)
+        .then(loads)
+        .then(
+          (u) => {
+            img.dataset.full = '1'
+            img.src = u
+            s.classList.remove('missing')
+          },
+          () => {
+            if (!again) fail()
+            // 回線が戻ったら、もう一度だけ取りに行く
+            window.addEventListener('online', () => full(true), { once: true })
+          },
+        )
+    full(false)
   }
 
   // 払って止まったところの写真
