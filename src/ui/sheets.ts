@@ -131,8 +131,8 @@ export function openAddPhotos(a: Album) {
     button({ class: 'primary', onclick: () => (s.close(), pickFiles(a.id)) }, 'この端末から選ぶ'),
     button(
       {
+        // ライブラリはリレーからあとで届くので、空でも押せる（選ぶシートが、届いた写真を並べる）
         class: 'secondary',
-        disabled: !libraryView().length,
         onclick: () => {
           s.close()
           libraryPicker('写真を追加', (items) => addPhotos(items, a.id))
