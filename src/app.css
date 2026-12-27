@@ -597,6 +597,23 @@ body {
   gap: var(--gap-sm);
   flex: none;
 }
+/* 戻るのある見出し：上の段に戻ると右のボタン、下の段に名前と数を端まで。長い名前は1行で「…」 */
+.large-header.stacked {
+  flex-wrap: wrap;
+}
+.large-header.stacked .header-right {
+  margin-left: auto;
+}
+.large-header.stacked .heading {
+  order: 1;
+  flex-basis: 100%;
+}
+.large-header.stacked h1 {
+  overflow: hidden;
+  overflow-wrap: normal;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 /* 「リンクを共有」をコピーしたときは、ボタンの下に出す */
 .header-right .glass-button.round {
   position: relative;

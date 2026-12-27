@@ -14,7 +14,8 @@ export function largeHeader(opts: {
 }) {
   return h(
     'header',
-    { class: `large-header${opts.overPhotos ? ' over-photos' : ''}` },
+    // 戻るのある見出しは、上の段にボタン、下の段に名前と数（iOS の大きなタイトル。狭い画面で名前が折れないように）
+    { class: `large-header${opts.overPhotos ? ' over-photos' : ''}${opts.back ? ' stacked' : ''}` },
     h('div', { class: 'veil', 'aria-hidden': 'true' }),
     opts.back
       ? h('a', { class: 'glass-button back', href: opts.back.href, 'aria-label': opts.back.label }, icon('back'))
