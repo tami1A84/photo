@@ -19,7 +19,7 @@ vi.mock('../src/lib/keys', () => ({
 }))
 vi.mock('../src/lib/relays', async (orig) => {
   const read = async (_: string[], f: Filter) => (world.relay as Event[]).filter((e) => matchFilter(f, e))
-  return { ...(await orig<typeof import('../src/lib/relays')>()), query: read, queryAll: read, publish: async () => [] }
+  return { ...(await orig<typeof import('../src/lib/relays')>()), query: read, queryAll: read, readOne: async (url: string, f: Filter) => ({ events: await read([url], f), count: 0, done: true }), publish: async () => [] }
 })
 vi.mock('../src/lib/db', async (orig) => {
   const real = await orig<typeof import('../src/lib/db')>()

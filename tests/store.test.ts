@@ -27,6 +27,7 @@ vi.mock('../src/lib/relays', async (orig) => {
     ...(await orig<typeof import('../src/lib/relays')>()),
     query: read,
     queryAll: read,
+    readOne: async (_: string, f: Filter) => ({ events: relay.filter((e) => matchFilter(f, e)), count: 0, done: true }),
     publish: async (relays: string[], e: Event) => (sent.push(e), relay.push(e), relays),
   }
 })

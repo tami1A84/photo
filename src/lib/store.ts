@@ -1,7 +1,7 @@
 // 状態と、読み書き。端末の保存は表示を速くするためだけ（platform.safari）。
 // 書き込みは、人が押したときだけ（flow.upload、flow.share、flow.delete）。
 
-import type { Event, EventTemplate } from 'nostr-tools'
+import type { Event, EventTemplate, Filter } from 'nostr-tools'
 import { nip19 } from 'nostr-tools'
 import { verifyEvent } from 'nostr-tools/pure'
 import { queryProfile } from 'nostr-tools/nip05'
@@ -11,6 +11,7 @@ import { db, dropDb, openDb } from './db'
 import { forgetPictures } from './pictures'
 import { forgetSnapshot, loadSnapshot, saveSnapshot } from './snapshot'
 import { AGGREGATORS, FALLBACK, publish, query, queryAll } from './relays'
+import { OTHERS_FULL, OWN_FULL, packPlaces, readNew, unpackPlaces, type Ask, type Places, type Reading } from './since'
 import { contactsOf, isValid, newestOf, profileOf, relayList, type Profile } from './nostr'
 import { ensureKey, isWarm, markWarm, selfDecrypt, selfEncrypt, onNextTouch, unlock } from './unlock'
 import { otherPubkey } from './signer'
@@ -281,7 +282,10 @@ function apply(e: Event, r: RecordType, plain: string, persist = true): boolean 
   const cur = latest.get(coord)
   if (cur && cur.id !== e.id && !newer(e, cur)) return false
   latest.set(coord, e)
-  if (persist) void db.put('records', coord, { event: e, plain } satisfies Cached)
+  if (persist) {
+    const put = db.put('records', coord, { event: e, plain } satisfies Cached)
+    recordsKept = Promise.all([recordsKept, put]).then(([a, b]) => a && b)
+  }
   const gone = isDeleted(e)
   if (r.type === 'lib') {
     if (e.pubkey !== state.me) return false
@@ -354,10 +358,12 @@ async function work() {
           })
           return
         }
-        /* 開けないものは表示しない */
+        /* 開けないものは表示しない。次も同じところから読む */
+        if (!forBlocks) recordPlaces = null
       }
       if (!forBlocks) jobs.shift()
     }
+    keepRecordPlaces()
   } finally {
     working = false
   }
@@ -458,6 +464,48 @@ function arrange() {
   emit()
 }
 
+// ── どこまで読んだか（since） ─────────────────────
+// 読んだ中身を取り込んでから進め、端末には、中身と一度に書く。中身を保存できなければ、記録も残らない。
+let places: Places = new Map()
+/** 消した投稿の id（続きだけを読んでも、前に消した投稿を出さないように） */
+let goneNotes = new Set<string>()
+let postedList: PostedPhoto[] = []
+/** 前の暗号化した記録の分。Face ID で開いて保存し終わるまで、進めない */
+let recordPlaces: Places | null = null
+/** 開いた記録が、すべて端末に保存できているか */
+let recordsKept: Promise<boolean> = Promise.resolve(true)
+const RECORDS = 'records'
+
+const readPart = (relays: string[], ask: Ask) => readNew(relays, ask, places, (id) => received.get(id))
+
+/** 記録を進めて、中身と一緒に保存する。 */
+async function keepPlaces(...found: Places[]) {
+  const me = state.me
+  const mine = places
+  let moved = false
+  for (const [key, p] of found.flatMap((f) => [...f])) {
+    const cur = mine.get(key)
+    if (cur && cur.at === p.at && cur.full === p.full) continue
+    mine.set(key, p)
+    moved = true
+  }
+  if (!moved || !me) return
+  const kept = await recordsKept
+  if (state.me !== me || places !== mine) return
+  await db.putAll('meta', [
+    ['public', [...received.values()]],
+    ['posted', postedList],
+    ['gone', [...goneNotes]],
+    ['places', packPlaces(kept ? mine : new Map([...mine].filter(([key]) => !key.startsWith(`${RECORDS} `))))],
+  ])
+}
+
+function keepRecordPlaces() {
+  if (!recordPlaces || jobs.length) return
+  void keepPlaces(recordPlaces)
+  recordPlaces = null
+}
+
 const shelfNow = () => shelfOf(received.values(), state.me!)
 
 // ── 始める・読む ─────────────────────────
@@ -488,6 +536,7 @@ export async function start(pk: string) {
   blocks.start(pk)
   restoreMine(pk)
   loadDeclined(pk)
+  forgetPlaces()
   try {
     await openDb(pk)
   } catch {
@@ -509,6 +558,12 @@ export async function start(pk: string) {
   arrange()
   const posted = await db.get<unknown[]>('meta', 'posted')
   if (Array.isArray(posted)) setPosted(posted.map(parsePosted).filter((p): p is PostedPhoto => !!p))
+  const gone = await db.get<unknown[]>('meta', 'gone')
+  // 中身がそろっているときだけ、続きから読む
+  if (Array.isArray(posted) && Array.isArray(gone)) {
+    goneNotes = new Set(gone.filter((id): id is string => typeof id === 'string'))
+    places = unpackPlaces(await db.get('meta', 'places'))
+  }
   emit()
 }
 
@@ -519,9 +574,18 @@ function postedItem(p: PostedPhoto, author: string): PostedItem {
   return { scope: 'posted', id: p.id, coord: p.note, author, photo, at: p.at }
 }
 
+function forgetPlaces() {
+  places = new Map()
+  goneNotes = new Set()
+  postedList = []
+  recordPlaces = null
+  recordsKept = Promise.resolve(true)
+}
+
 function setPosted(list: PostedPhoto[]) {
   const me = state.me
   if (!me) return
+  postedList = list
   state.posted.clear()
   for (const p of list) state.posted.set(p.id, postedItem(p, me))
 }
@@ -535,31 +599,37 @@ const postRelays = () => uniq([...state.relays.write, ...state.relays.read, FALL
  */
 async function loadPublic(me: string) {
   const relays = postRelays()
-  const [pictures, notes, deletes, mine, likes, albums, invited] = await Promise.all([
-    queryAll(relays, { kinds: [KIND_PICTURE], authors: [me] }, 8),
-    queryAll(relays, { kinds: [KIND_NOTE], authors: [me] }, 8),
-    queryAll(relays, { kinds: [KIND_DELETE], authors: [me] }, 4),
-    queryAll(relays, { kinds: [FILE_META, RSVP], authors: [me] }, 8),
-    queryAll(relays, { kinds: [REACTION], authors: [me], '#k': [String(FILE_META)] }, 4),
-    query(readRelays(), { kinds: [PICTURE_SET, ...INVITATION_KINDS], authors: [me], '#l': ['album'], limit: 500 }),
-    query(readRelays(), { kinds: [PICTURE_SET], '#p': [me], '#l': ['album'], limit: 500 }),
+  const own = (name: string, filter: Filter, pages: number) => readPart(relays, { name, filter: { ...filter, authors: [me] }, every: OWN_FULL, pages })
+  const near = (name: string, filter: Filter, every: number) => readPart(readRelays(), { name, filter: { ...filter, '#l': ['album'], limit: 500 }, every })
+  const parts = await Promise.all([
+    own('pictures', { kinds: [KIND_PICTURE] }, 8),
+    own('notes', { kinds: [KIND_NOTE] }, 8),
+    own('deletes', { kinds: [KIND_DELETE] }, 4),
+    own('files', { kinds: [FILE_META, RSVP] }, 8),
+    own('likes', { kinds: [REACTION], '#k': [String(FILE_META)] }, 4),
+    near('albums', { kinds: [PICTURE_SET, ...INVITATION_KINDS], authors: [me] }, OWN_FULL),
+    near('invited', { kinds: [PICTURE_SET], '#p': [me] }, OTHERS_FULL),
   ])
   if (state.me !== me) return
+  const [pictures, notes, deletes, mine, likes, albums, invited] = parts
   // 削除の依頼は、写真・お気に入り・アルバムのものだけを取り込む（ほかの種類は使わない）
-  const ours = deletes.filter((e) => e.tags.some((t) => t[0] === 'k' && OPEN_KINDS.has(Number(t[1]))))
-  take([...ours, ...mine, ...likes, ...albums, ...invited])
+  const ours = deletes.events.filter((e) => e.tags.some((t) => t[0] === 'k' && OPEN_KINDS.has(Number(t[1]))))
+  take([...ours, ...mine.events, ...likes.events, ...albums.events, ...invited.events])
+  mergePosted(me, pictures, notes, deletes)
+  void keepPlaces(...parts.map((p) => p.places))
   void loadAnswered(me)
   void loadNames([...state.invites.values()].map((i) => i.owner))
-  const gone = deletedNotes(deletes, me)
-  const seen = new Set<string>()
-  const list: PostedPhoto[] = []
-  for (const e of [...pictures, ...notes]) {
-    if (seen.has(e.id) || gone.has(e.id)) continue
-    seen.add(e.id)
-    list.push(...photosOfPost(e, me))
-  }
-  // リレーから何も返らなかったときは、端末に保存したものを残す
-  if (!list.length && !pictures.length && !notes.length) return
+}
+
+/** 投稿した写真に、読めた分を足す。消した投稿は外す。 */
+function mergePosted(me: string, pictures: Reading, notes: Reading, deletes: Reading) {
+  for (const id of deletedNotes(deletes.events, me)) goneNotes.add(id)
+  const read = new Map([...pictures.events, ...notes.events].map((e) => [e.id, e]))
+  // どのリレーからも全部を読めたときは、読めたものに入れ替える（どのリレーにもなくなった投稿は、出さない）
+  const all = pictures.whole && notes.whole && read.size > 0
+  const list = [...(all ? [] : postedList.filter((p) => !read.has(p.note))), ...[...read.values()].flatMap((e) => photosOfPost(e, me))].filter(
+    (p) => !goneNotes.has(p.note),
+  )
   setPosted(list)
   void db.put('meta', 'posted', list)
   emit()
@@ -615,7 +685,7 @@ export async function load() {
   void loadPublic(me).catch(() => {})
 
   const [mine, blocked] = await Promise.all([
-    queryAll(readRelays(), { kinds: [KIND_APP], authors: [me] }),
+    readPart(readRelays(), { name: RECORDS, filter: { kinds: [KIND_APP], authors: [me] }, every: OWN_FULL, pages: 8 }),
     query(readRelays(), { kinds: [BLOCKS_KIND], authors: [me] }, 5000),
   ])
   if (state.me !== me) return
@@ -623,8 +693,10 @@ export async function load() {
   blocks.take(blocked.filter((e) => verifyEvent(e)))
   if (blocks.list.sealed !== sealed) blockAsks = 0
   void work()
-  absorb(mine.filter((e) => e.pubkey === me))
-  take(mine.filter(isJoin))
+  absorb(mine.events.filter((e) => e.pubkey === me))
+  take(mine.events.filter(isJoin))
+  recordPlaces = mine.places
+  keepRecordPlaces()
   state.loaded = true
   emit()
   void refreshAlbums()
@@ -675,16 +747,21 @@ function albumRelays(a: Album): string[] {
 /** 公開のアルバムの、いちばん新しい版、写真、出欠、外した写真。 */
 async function loadOpen(a: Album, coord: string) {
   const c = splitCoord(coord)!
+  const me = state.me
   await relaysOf(membersOf(a))
   const relays = albumRelays(a)
   const [heads, gone, inside] = await Promise.all([
     query(relays, { kinds: [c.kind], authors: [c.pubkey], '#d': [c.d] }),
     query(relays, { kinds: [KIND_DELETE], authors: [c.pubkey], '#a': [coord] }),
-    queryAll(relays, { kinds: isInvitationAlbum({ coord }) ? [FILE_META, RSVP] : [FILE_META], '#a': [coord] }, 4),
+    readPart(relays, { name: `in:${coord}`, filter: { kinds: isInvitationAlbum({ coord }) ? [FILE_META, RSVP] : [FILE_META], '#a': [coord] }, every: OTHERS_FULL, pages: 4 }),
   ])
-  const ids = inside.filter((e) => e.kind === FILE_META).map((e) => e.id)
+  // 前に読んだ写真も、消されていないかを見る
+  const ids = uniq(
+    [...received.values(), ...inside.events].filter((e) => e.kind === FILE_META && e.tags.some((t) => t[0] === 'a' && t[1] === coord)).map((e) => e.id),
+  )
   for (let i = 0; i < ids.length; i += 200) gone.push(...(await query(relays, { kinds: [KIND_DELETE], '#e': ids.slice(i, i + 200), limit: 500 }, 4000)))
-  take([...gone, ...heads, ...inside])
+  take([...gone, ...heads, ...inside.events])
+  if (state.me === me) void keepPlaces(inside.places)
   void loadNames([...a.items.values()].map((i) => i.author))
 }
 
@@ -741,6 +818,7 @@ export async function signOutAndForget(pk: string) {
     loaded: false,
   })
   state.names.clear()
+  forgetPlaces()
   received.clear()
   state.lib.clear()
   state.files.clear()
