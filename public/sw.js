@@ -1,7 +1,8 @@
 // 骨組み（HTML、CSS、JS、アイコン）をキャッシュする（platform.safari）。
 // 骨組みを変えたら CACHE の番号を上げる。リレーとの通信（WebSocket）、写真のサーバーには触らない。
-const CACHE = 'photo-shell-v5'
-const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/art-512.png', '/icons/apple-touch-icon.png']
+const CACHE = 'photo-shell-v6'
+// 512px のアイコンは、ホーム画面に入れるときに manifest から読むだけなので、入れない。
+const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/art-336.webp', '/icons/apple-touch-icon.png']
 
 // ── 人の写真（共通部品 pictures） ──
 // ページが PICTURES に入れた写真は、ネットワークより先に出す。入っていなければ普通に取りに行く。
