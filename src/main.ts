@@ -4,6 +4,7 @@ import './app.css'
 import './desktop.css'
 import { button, h, replaceChildren } from './lib/dom'
 import { currentPubkey, signOut } from './lib/keys'
+import { watchOtherTabs } from './lib/other-tab'
 import { followKeyboard } from './lib/keyboard'
 import { deskMode, onDeskChange } from './lib/desk'
 import { startShortcuts } from './lib/shortcuts'
@@ -385,6 +386,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 
 followKeyboard()
 followSigner()
+watchOtherTabs(currentPubkey)
 
 onDeskChange(() => placeSide(state.me ? route() : null))
 startShortcuts({
