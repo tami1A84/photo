@@ -36,9 +36,26 @@ function tx<T>(store: StoreName, mode: IDBTransactionMode, fn: (s: IDBObjectStor
   )
 }
 
+async function all(store: StoreName, rows: [string, unknown][]) {
+  const db = await (dbp ?? Promise.reject(new Error('db not open')))
+  await new Promise<void>((resolve, reject) => {
+    const t = db.transaction(store, 'readwrite')
+    t.oncomplete = () => resolve()
+    t.onerror = t.onabort = () => reject(t.error)
+    for (const [key, value] of rows) t.objectStore(store).put(value, key)
+  })
+}
+
 export const db = {
   get: <T>(store: StoreName, key: string) => tx<T | undefined>(store, 'readonly', (s) => s.get(key)).catch(() => undefined),
-  put: (store: StoreName, key: string, value: unknown) => tx(store, 'readwrite', (s) => s.put(value, key)).catch(() => undefined),
+  /** 保存できたら true */
+  put: (store: StoreName, key: string, value: unknown) =>
+    tx(store, 'readwrite', (s) => s.put(value, key)).then(
+      () => true,
+      () => false,
+    ),
+  /** 全部を一度に書く（一つでも書けなければ、どれも書かない） */
+  putAll: (store: StoreName, rows: [string, unknown][]) => all(store, rows).catch(() => {}),
   del: (store: StoreName, key: string) => tx(store, 'readwrite', (s) => s.delete(key)).catch(() => undefined),
   all: <T>(store: StoreName) => tx<T[]>(store, 'readonly', (s) => s.getAll()).catch(() => [] as T[]),
 }
